@@ -135,6 +135,11 @@ def current_at_quad(mesh, x):
     return K, qp, TRI7_W[None, :] * mesh.area[:, None]
 
 
+def _need_ground(st):
+    if st.bottom != "gnd":
+        raise ValueError("field maps need a ground plane (Stackup(bottom='gnd'))")
+
+
 def _segments(solver):
     """Via segments: (xy (n, 2), radius (n,), z_bottom, z_top) [m]."""
     m, st = solver.mesh, solver.stack
@@ -206,6 +211,7 @@ def plane_currents(solver, x, freq, grid, planes=None, kernel_radius=5e-3, per_f
     cy, cx = (np.array(ox.shape) - 1) // 2
     ox, oy = ox[cy - min(nr, cy):cy + min(nr, cy) + 1, cx - min(nr, cx):cx + min(nr, cx) + 1], \
         oy[cy - min(nr, cy):cy + min(nr, cy) + 1, cx - min(nr, cx):cx + min(nr, cx) + 1]
+    _need_ground(st)
     secs = st.via_sections(freq)
     lev_sec = {n: st.section(n) for n in m.layer_names}
     lev_z = {n: st.level_z(n) for n in m.layer_names}
@@ -352,6 +358,7 @@ def efield(solver, x, freq, grid, z, greens=None):
     cosx, cosy = np.where(rr > 0, ox / np.where(rr > 0, rr, 1), 0), np.where(rr > 0, oy / np.where(rr > 0, rr, 1), 0)
     sec_of = np.array([int(np.searchsorted(st.bounds, 0)) for _ in z])
     zint = st.z
+    _need_ground(st)
     for i, zi in enumerate(z):
         k = int(np.searchsorted(zint, zi))
         sec_of[i] = min(max(int(np.searchsorted(st.bounds, k)) - 1, 0), len(st.bounds) - 2)

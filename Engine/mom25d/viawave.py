@@ -3,7 +3,8 @@
 A vertical current s(z) (upward) only drives the TM transmission line of the stack. With E_t = grad F (a vertical current
 has no curl-type transverse field), F~ = -w / (jw eps0) and TL current jk i, layer k (eps_r = e, u^2 = k^2 - e k0^2):
 
-    dw/dz = -(u^2 / e) i + s / e,     di/dz = -e w,      w = 0 on PEC,  i = w / u0 under an air half-space
+    dw/dz = -(u^2 / e) i + s / e,     di/dz = -e w,      w = 0 on PEC,  i = w / u0 under an air half-space,
+                                                         i = -w / u0 above one (Stackup(bottom="air"))
     E_z~ = -(s - k^2 i) / (jw eps0 e)
 
 So every reaction of a via is one scalar kernel (no xz, yz components needed):
@@ -137,8 +138,13 @@ class SectionKernels:
         wp = -(self.b[:, :, None] / (e[:, None] * u ** 2))  # particular: constant w, i = s / u^2
         ib = self.a[:, :, None] / u ** 2
         it = (self.a + self.b * t)[:, :, None] / u ** 2
-        A[:, 0, 0], A[:, 0, 1] = 1.0, E[0]
-        R[:, 0] = -wp[:, 0].T
+        u0 = np.sqrt(kr ** 2 - self.k0 ** 2)
+        if g.stack.bottom == "gnd":
+            A[:, 0, 0], A[:, 0, 1] = 1.0, E[0]
+            R[:, 0] = -wp[:, 0].T
+        else:  # i = -w / u0
+            A[:, 0, 0], A[:, 0, 1] = 1 + u0 * y[0], E[0] * (1 - u0 * y[0])
+            R[:, 0] = -(wp[:, 0] + u0 * ib[:, 0]).T
         for k in range(N - 1):
             r = 2 * k + 1
             A[:, r, 2 * k], A[:, r, 2 * k + 1], A[:, r, 2 * k + 2], A[:, r, 2 * k + 3] = E[k], 1.0, -1.0, -E[k + 1]
@@ -152,7 +158,6 @@ class SectionKernels:
             A[:, r, 2 * N - 2], A[:, r, 2 * N - 1] = E[-1], 1.0
             R[:, r] = -wp[:, -1].T
         else:  # i = w / u0
-            u0 = np.sqrt(kr ** 2 - self.k0 ** 2)
             A[:, r, 2 * N - 2], A[:, r, 2 * N - 1] = E[-1] * (u0 * y[-1] - 1), -(u0 * y[-1] + 1)
             R[:, r] = (wp[:, -1] - u0 * it[:, -1]).T
         X = np.linalg.solve(A, R).transpose(2, 1, 0)  # (nf, 2N, K)
@@ -224,17 +229,18 @@ class ViaWave:
         tol = 1e-12
         for s in range(len(st.bounds) - 1):
             z0, z1 = float(st.z[st.bounds[s]]), float(st.z[st.bounds[s + 1]])
-            spans, rows = [], []
+            spans, keys, rows = [], [], []
             for k in np.nonzero(self.on)[0]:
                 a, b = geom.via_spans[k]
                 lo, hi = max(a, z0), min(b, z1)
                 if hi - lo <= tol:
                     continue
                 key = (round(lo - z0, 12), round(hi - z0, 12))
-                if key not in spans:
-                    spans.append(key)
+                if key not in keys:
+                    keys.append(key)
+                    spans.append((lo - z0, hi - z0))  # not rounded: SectionKernels looks for them among the interfaces
                 x0, x1 = (2 * (q - a) / (b - a) - 1 for q in (lo, hi))
-                rows.append((k, spans.index(key), 0.5 * (x0 + x1), 0.5 * (x1 - x0)))
+                rows.append((k, keys.index(key), 0.5 * (x0 + x1), 0.5 * (x1 - x0)))
             if rows:
                 self.pieces[s] = (spans, rows)
         self.qp = quad_points(m.verts, TRI7_BARY)

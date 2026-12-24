@@ -422,17 +422,16 @@ class Layout:
         return g
 
     def add_via_port(self, name, via, z_ref=50.0):
-        """Internal port at the bottom of a via that ends on the ground plane
-        ("gnd"): a delta gap between the barrel and the plane, i.e. the via
-        is fed through a hole in the ground (a coax-like port seen from the
-        layout side; the hole's own capacitance is not modelled). `via`:
-        index into Layout.vias, or the Via. Voltage barrel -> ground, port
-        current flowing down the via. Two halves of a board split at a
-        plane are joined by connecting their via ports (network.connect)."""
+        """Internal port at the bottom of a via: a delta gap between the
+        barrel and the ground plane ("gnd") or the metal level it ends on.
+        At the ground plane the via is fed through a hole (a coax-like port
+        seen from the layout side; the hole's own capacitance is not
+        modelled). A port between two metal levels is what a chip needs whose
+        ground is a meshed plane in a lower metal (Stackup(bottom="air")).
+        `via`: index into Layout.vias, or the Via. Voltage barrel -> lower
+        level, port current flowing down the via. Two halves of a board split
+        at a plane are joined by connecting their via ports (network.connect)."""
         k = via if isinstance(via, (int, np.integer)) else next(i for i, v in enumerate(self.vias) if v is via)
-        v = self.vias[k]
-        if v.bottom != "gnd":
-            raise ValueError(f"via port {name!r}: the via must end on the ground plane (bottom='gnd')")
         names = [q.name for q in self.lumped] + [q.name for q in self.ports] + [q["name"] for q in self.internal_ports]
         if name in names:
             raise ValueError(f"name {name!r} already used")
@@ -1048,7 +1047,8 @@ class Mesh:
 
         Unknown n_basis + k is the current of segment k flowing DOWN. It
         leaves the triangles of its upper layer with a uniform charge
-        density and arrives in those of its lower layer (nothing for the
+        density (or in the shares `via_share` of a subclass, which come with
+        the segment) and arrives in those of its lower layer (nothing for the
         ground plane or an inner plane): a half-RWG at each end, joined by
         the vertical current (a segment between two planes has no charge at
         all). The rest of each pad is ordinary RWG copper, so the horizontal
@@ -1063,6 +1063,7 @@ class Mesh:
         n_fil = {} if split is None else dict(zip(*np.unique([g for g, _, _ in split], return_counts=True)))
         for k, (v, att) in enumerate(zip(self.vias, self.via_attach)):
             g, xy, rad = (k, v.xy, 0.5 * v.drill) if split is None else split[k]
+            share = self.via_share[k] if hasattr(self, "via_share") else {}
             whole = n_fil.get(g, 1) == 1
             for n in (v.top, v.bottom) + v.connect:
                 if n not in rank:
@@ -1083,8 +1084,8 @@ class Mesh:
                     fr = shared[g, a]
                     k0 = len(self.via_segments)
                     fr["seg_low"] = k0 if whole else (fr["seg_low"] or []) + [k0]
-                self.via_segments.append(dict(via=k, top=a, bottom=b, top_tris=att.get(a),
-                                              bottom_tris=att.get(b)))
+                self.via_segments.append(dict(via=k, top=a, bottom=b, top_tris=att.get(a), bottom_tris=att.get(b),
+                                              top_share=share.get(a), bottom_share=share.get(b)))
                 if b in frill_at:
                     k0 = len(self.via_segments) - 1
                     if (g, b) in shared:  # another filament of the same barrel
@@ -1183,7 +1184,7 @@ class Mesh:
         """(N_unknowns x n_internal) delta-gap vectors of the layout's
         internal ports (Layout.add_gap_port / add_via_port): a gap port's
         gap cut (as lumped_vectors, current a -> b), a via port's bottom
-        segment (current flowing down into the ground plane)."""
+        segment (current flowing down into the ground plane or lower level)."""
         ips = list(getattr(self.layout, "internal_ports", []))
         names = [q.name for q in getattr(self.layout, "lumped", [])]
         Lm = self.lumped_vectors() if names else None
@@ -1208,9 +1209,10 @@ class Mesh:
             else:
                 b = getattr(self, "barrels", None)  # split_barrels: position of the port's via among the filaments
                 iv = ip["via"] if b is None else [g for g, _, _ in b].index(ip["via"])
-                seg = [i for i, g in enumerate(self.via_segments) if g["via"] == iv and g["bottom"] == "gnd"]
+                end = self.vias[iv].bottom
+                seg = [i for i, g in enumerate(self.via_segments) if g["via"] == iv and g["bottom"] == end]
                 if len(seg) != 1:
-                    raise ValueError(f"via port {ip['name']}: no via segment ending on the ground plane")
+                    raise ValueError(f"via port {ip['name']}: no via segment ending on {end!r}")
                 out[self.n_basis + seg[0], k] = 1.0
         return out
 

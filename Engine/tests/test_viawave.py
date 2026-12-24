@@ -113,6 +113,19 @@ def test_caged_via_vs_openems():
     assert np.all(a > np.array([61.8, -46.3, -147.2]) - 6) and np.all(a < np.array([67.6, -36.3, -134.0]) + 6)
 
 
+def test_interfaces_at_any_height():
+    """Heights that are no multiple of 1 pm. The spans of the via pieces were rounded to that and then not found among the interfaces: the via lost its
+    current in the layer (here S was 1e5)."""
+    def line(h):
+        lay, um = Layout(), 1e-6
+        lay.add_rect(0, 0, 100 * um, 5 * um)
+        for k, x in enumerate((5 * um, 95 * um)):
+            lay.add_via_port(f"{k}", lay.add_via(x, 2.5 * um, drill=2 * um, pad=2.2 * um))
+        return Solver(lay.mesh(5 * um), Substrate(4.1, h * um), verbose=False).sweep([100 * GHz]).S[0]
+
+    assert abs(line(10 / 3) - line(3.333333)).max() < 1e-5
+
+
 def test_plate_current_agrees_with_the_frill_model():
     """Uniform via current in a closed section -> antipad frill: spectral form (viawave) against the mode sum (antipad)."""
     from mom25d.antipad import ring_spectrum

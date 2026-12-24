@@ -16,9 +16,10 @@ tri = ["shapely>=2", "triangle"]
 fast = ["numba>=0.60"]
 dxf = ["shapely>=2", "ezdxf"]
 vf = ["scikit-rf>=1.0"]
+chip = ["shapely>=2", "numba>=0.60", "scipy>=1.9"]
 
 [tool.setuptools]
-packages = ["mom25d"]
+packages = ["mom25d", "mom25d.skeleton"]
 
 [tool.setuptools.package-data]
 mom25d = ["templates/*.html"]  # view3d viewers

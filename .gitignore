@@ -14,3 +14,4 @@ Models/*/results/*
 !Models/notch_filter/results/sparams_currents.png
 !Models/notch_filter/results/notch_filter.png
 !Models/stepped_impedance_lpf/results/lpf.png
+!Models/onchip_inductor/results/onchip_inductor.png

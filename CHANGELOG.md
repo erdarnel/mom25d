@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **New: `mom25d.skeleton`**, a fast direct solver for chip passives (decision 56). `Structure` describes a chip (dielectrics with conductivity, metals
+  of finite thickness as several sheets, via fields, ports between two metals or across a gap within one) and meshes it with quadrilaterals.
+  `SkeletonSolver` solves it by recursive skeletonization with a third-order correction from the residual of the full matrix, and sweeps
+  adaptively with an error estimate. It also takes a `Layout` with via ports. 32 parallel lines of thick metal over a meshed ground (22 161 unknowns) on
+  6 cores: 2.0 s per frequency (dense 258 s), 26 s for a sweep of 200 frequencies; S within 0.004 of the dense solver at 100 GHz, closer on finer
+  meshes. Vias are quasi-static, a warning tells when they are too long for that.
+  Extra `chip` (numba, shapely). Docs `Engine/docs/skeleton.md`, benchmark `Engine/tools/skeleton_bench.py`, example `Models/onchip_inductor`; tests
+  `test_skeleton.py`.
+- **Fix: full-wave vias in stacks below 0.5 mm whose heights are no multiple of 1 pm** (10/3 um, for example). The spans of the via pieces were
+  rounded to 1 pm and then looked for among the interfaces with a tolerance of 1e-9 of the height of the stack. Where that failed, the via lost its
+  current in the layer: line of four sheets joined by vias, 9.5 um above ground, S wrong by 0.26 at 100 GHz. Test: `test_interfaces_at_any_height`.
+- **New: `Stackup(bottom="air")`**, no ground plane below the stack (decision 55). The ground is then a meshed metal level like any other, as on a
+  chip with its ground plane in a lower metal. All solver methods, full-wave vias and thick metal. What needs the level "gnd" (feed-line ports,
+  vias to it, field maps, a shielding box) raises an error. Tests: `test_open_bottom.py`.
+- `Layout.add_via_port`: the via may also end on a metal level (port between two metals), not only on the ground plane.
+- **Fix: `LayeredGreens` stopped with "`y` must contain only finite values"** for two metal levels far apart in a stack with a thin layer
+  (0.25-um layer, levels more than 11.8 um apart): exp(K dz) overflowed while the closed-form coefficient was read off.
+- Leaner tables of thin stacks at low frequencies: 62 000 wavenumbers for a 14-um stack with a 0.5-um layer, before 755 000 at 10 GHz (30 s) and ten
+  times as many at 1 GHz. Same kernels to 1e-9. Tests of both: `test_thin_layers.py`.
 - **New: gap ports with the voltage spread over the gap** `add_gap_port(..., source="sheet")` (decision 54), like the lumped port of a 3-D solver. The delta
   gap (still the default) adds about 20 fF per port on a 0.5 x 0.2 mm bridge. Two GCPW lines, 5-30 GHz: rms difference of S11 and S21 to openEMS and Palace
   0.12-0.15 -> 0.05-0.07 (linear; the two differ by 0.03-0.05 from each other). Coupling between the lines changes little.

@@ -32,7 +32,7 @@ Python module, or CAD input), `analysis/` (scripts) and `results/`
 
 ```bash
 cd mom25d/Engine
-pip install -e '.[fast]'           # numpy / scipy / matplotlib (+ numba); extras odb, tri, dxf
+pip install -e '.[fast]'           # numpy / scipy / matplotlib (+ numba); extras odb, tri, dxf, chip
 python -m pytest                   # ~4 min validation suite
 cd ..
 python Models/notch_filter/analysis/vs_openems.py
@@ -132,6 +132,23 @@ res = Solver(lay.mesh(0.2*mm, edge_cell=0.05*mm), st).sweep(freqs)
   - top microstrip → via → buried line vs openEMS
     (`Engine/tests/data/ref_multilayer_openems.py`): S21 phase within 0.4–0.9° from
     1 to 15 GHz, |S11| < −24 dB in both.
+
+### Without a ground plane
+
+`Stackup(layers, metals, bottom="air")` leaves the space below layer 1 open.
+The ground is then a metal level like any other and is meshed, as on a chip
+with its ground plane in a lower metal. Ports are internal ports; a via port
+may lie between two metal levels:
+
+```python
+st = Stackup([Dielectric(50*um, 4.1), Dielectric(100*um, 4.1)], {"ref": 1, "sig": 2}, bottom="air")
+via = lay.add_via(x, y, drill=40*um, top="sig", bottom="ref")
+lay.add_via_port("P1", via)                        # gap between the barrel and "ref"
+```
+
+Works with every solver method and with full-wave vias. Whatever needs the
+level `"gnd"` (feed-line ports, vias to it, field maps, a shielding box)
+raises an error. Tests: `Engine/tests/test_open_bottom.py`.
 
 ### Inner ground planes
 
@@ -320,6 +337,46 @@ currents along every copper edge. Ports and lumped gaps span both sheets;
 each sheet carries the loss of one face. Two sheets give ~90 % of the
 thickness effect of a 2D field solution (35 um on a 50-ohm microstrip:
 Z0 -1.0 vs -1.1 ohm). N roughly doubles.
+
+## Chip passives: fast direct solver
+
+Inductors, transformers, couplers and matching networks of a chip have metals
+as thick as the gaps between them, fields of small vias, a ground that is one
+of the metals, and conducting silicon below. `mom25d.skeleton` turns such a
+layout into a mesh and solves it with a fast direct solver:
+
+```python
+import numpy as np
+from shapely import box
+from mom25d import GHz
+from mom25d.skeleton import Slab, Structure
+
+um = 1e-6
+chip = Structure([Slab(280*um, 11.9, sigma=2.0), Slab(16*um, 4.1), Slab(0.4*um, 6.6)])  # silicon, oxide, passivation
+chip.add_metal("M1",  z=281*um, t=0.5*um, sigma=2.3e7, ground=True)
+chip.add_metal("TOP", z=291*um, t=3*um,   sigma=3.0e7, sheets=4)                          # four sheets: thick metal
+chip.add_polygon("M1",  box(-20*um, -40*um, 220*um, 40*um))
+chip.add_polygon("TOP", box(0, -4*um, 200*um, 4*um))
+for name, x in (("P1", 0), ("P2", 200*um)):
+    chip.add_port(name, "TOP", "M1", line=((x, -4*um), (x, 4*um)))
+result = chip.sweep(np.linspace(1, 200, 400) * GHz)                                       # solves about 10 of them
+result.write_touchstone("line.s2p")
+```
+
+Parallel lines of thick metal over a meshed ground plane, six cores:
+
+| Lines | Unknowns | `Solver` (dense), one frequency | `SkeletonSolver`, one frequency | 200 frequencies (solved) | Largest difference in S at 100 GHz |
+|---|---|---|---|---|---|
+| 2 | 1,671 | 2.4 s | 0.04 s | 0.7 s (12) | 0.002 |
+| 8 | 5,907 | 17 s | 0.3 s | 3.8 s (12) | 0.003 |
+| 32 | 22,161 | 258 s | 2.0 s | 26 s (14) | 0.004 |
+
+![inductor](Models/onchip_inductor/results/onchip_inductor.png)
+
+`SkeletonSolver` also takes the mesh of an ordinary `Layout` with via ports.
+Feed-line and gap ports, lumped elements, full-wave vias and planes with
+openings need `Solver`. Description, accuracy and limits:
+[Engine/docs/skeleton.md](Engine/docs/skeleton.md).
 
 ## Fields and 3D viewers
 
@@ -743,5 +800,6 @@ delta-gap ports, ...). Read both before setting up a model.
 BSD 3-Clause, see [LICENSE](LICENSE). The optional `triangle` package used by
 `kind="tri"` meshing (and the 3D viewers) is LGPL-3.0 and wraps Shewchuk's
 Triangle, which may not be used in commercial products without the author's
-permission. The openEMS reference scripts in `Engine/tests/data/` import
-openEMS / CSXCAD (GPL-3.0); the `mom25d` package itself does not.
+permission; `mom25d.skeleton` does not need it. The openEMS reference scripts in
+`Engine/tests/data/` import openEMS / CSXCAD (GPL-3.0); the `mom25d` package
+itself does not.
