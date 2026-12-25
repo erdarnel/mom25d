@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **New: warning for overlapping and duplicate vias** (decision 57) when meshing, with their numbers and positions. The solver takes them as separate barrels: on a
+  shunt via (0.3 mm) a second one 0.2 mm away changed |S21| from 0.117 to 0.335 (linear, 20 GHz), and one at the same position gave a singular matrix or
+  a non-passive result. Before the mesher fix below, "tri" meshes with an edge cell mostly stopped with "overlapping triangles" for overlapping barrels. Results do not change.
 - **Fixed: `kind="tri"` meshes with copper pieces that touch in points** (decision 56), e.g. a via pad that just touches the pour. The clearance they shut in was
   filled with triangles: with an edge cell the mesher stopped with "overlapping triangles near ..."; **without `edge_cell` the clearance became copper
   without an error**. Of random layouts made to provoke it about 2.5 % stopped with an error; now none of 7800.

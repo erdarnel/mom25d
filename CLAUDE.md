@@ -1002,6 +1002,11 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     - Checks: triangles outside the copper, copper pieces left out. Random layouts (`tests/test_trimesh.py::_random_layout`): 112 of 4404 stopped with an error or
       crashed and 5 were wrong silently before; now 0 of 7800. 180 000 triangles with 3000 vias: 5.6 -> 5.9 s.
 
+57. **Overlapping vias warn, they do not stop** (2026-12-25, `Mesh.warn_overlapping_vias`): barrels closer than the sum of their radii that share height. Pairs that
+    overlap in any stack (same two layers, or both to "gnd") are told when meshing, the others by the Solver, which knows the stack order; once per pair and mesh.
+    Stacked vias are fine. Shunt via 0.3 mm in a 0.556 mm line on 0.254 mm, |S21| at 20 GHz (linear): one via 0.117; two at 0.05 / 0.1 / 0.2 mm 0.111 / 0.090 / 0.335;
+    touching (0.3 mm) 0.065. Same position: singular matrix (full-wave), largest singular value of S 2.3 (quasi-static).
+
 ## Validation baseline (keep these numbers when changing things)
 
 - εr=1 slab vs images: < 1e-6 (relative to 1/4πR), 1–30 GHz.

@@ -1013,6 +1013,7 @@ class Solver:
         order = sorted(mesh.layer_names + planes, key=st.level_z)
         if getattr(mesh, "level_order", None) != order:
             mesh.assign_levels(order)
+        mesh.warn_overlapping_vias(order)
         self.ports = mesh.layout.ports
         # internal ports (Layout.add_gap_port / add_via_port): S-parameter ports
         # with a fixed reference impedance, excited and terminated across a delta gap

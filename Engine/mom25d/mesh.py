@@ -973,6 +973,8 @@ class Mesh:
         (split_barrels), used on a layer without copper under the filament itself."""
         self.vias = list(vias)
         if whole is None:
+            if getattr(self, "whole_vias", None) != self.vias:
+                self._overlaps_told = set()
             self.whole_vias = self.vias  # as drawn; split_barrels replaces self.vias by filaments
         self.via_attach = []
         for i, v in enumerate(self.vias):
@@ -989,8 +991,49 @@ class Mesh:
                     raise ValueError(f"via at ({x * 1e3:.4g}, {y * 1e3:.4g}) mm: no meshed copper "
                                      f"on layer {n}")
             self.via_attach.append(att)
+        if whole is None:
+            self.warn_overlapping_vias()
         # provisional order; Solver re-assigns with the stack order
         self.assign_levels(self.layer_names + self.planes)
+
+    def warn_overlapping_vias(self, order=None):
+        """Warn about vias as drawn whose barrels overlap over part of their height; returns the new pairs (i, j).
+
+        order : stack order (bottom to top) as in assign_levels. Without it only pairs that overlap in any stack are found:
+        the same two layers, or both down to the ground plane. Stacked vias (one ends where the next begins) do not count.
+        Each pair is told once per mesh."""
+        vias = getattr(self, "whole_vias", self.vias)
+        if len(vias) < 2:
+            return []
+        from scipy.spatial import cKDTree
+
+        rank = None if order is None else {"gnd": -1, **{n: i for i, n in enumerate(order)}}
+        xy, r = np.array([v.xy for v in vias]), np.array([0.5 * v.drill for v in vias])
+
+        def share(a, b):
+            if {a.top, a.bottom} == {b.top, b.bottom} or "gnd" in {a.top, a.bottom} & {b.top, b.bottom}:
+                return True
+            if rank is None or any(n not in rank for v in (a, b) for n in (v.top, v.bottom)):
+                return False
+            (a0, a1), (b0, b1) = (sorted((rank[v.top], rank[v.bottom])) for v in (a, b))
+            return max(a0, b0) < min(a1, b1)
+
+        told, new = getattr(self, "_overlaps_told", set()), []
+        for i, j in sorted(cKDTree(xy).query_pairs(2 * r.max())):
+            d = float(np.hypot(*(xy[i] - xy[j])))
+            if d < (r[i] + r[j]) * (1 - 1e-6) and (i, j) not in told and share(vias[i], vias[j]):
+                new.append((i, j, d))
+        self._overlaps_told = told | {(i, j) for i, j, _ in new}
+        if new:
+            def text(i, j, d):
+                a, b = (f"via {k}{f' {vias[k].name!r}' if vias[k].name else ''} ({xy[k, 0] * 1e3:.4g}, {xy[k, 1] * 1e3:.4g}) mm, "
+                        f"drill {2e3 * r[k]:.3g} mm" for k in (i, j))
+                return f"{a} and {b}: " + ("same position" if d < 1e-9 else f"{d * 1e3:.3g} mm apart")
+
+            warnings.warn(f"vias overlap ({len(new)} pair{'s' if len(new) > 1 else ''}): " + "; ".join(text(*q) for q in new[:5])
+                          + (f"; and {len(new) - 5} more" if len(new) > 5 else "") + ". The solver takes them as separate barrels, so the result can be far off; "
+                          "keep one of each pair or move them apart", stacklevel=2)
+        return [(i, j) for i, j, _ in new]
 
     def _attach(self, v, li):
         on = self.tri_layer == li

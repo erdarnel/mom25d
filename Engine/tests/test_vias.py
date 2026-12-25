@@ -1,9 +1,10 @@
 import os
+import warnings
 
 import numpy as np
 import pytest
 
-from mom25d import GHz, Layout, Solver, Substrate, mm, via_inductance
+from mom25d import Dielectric, GHz, Layout, Solver, Stackup, Substrate, mm, via_inductance
 from mom25d.solver import _filament_mutual
 
 ER, H = 3.66, 0.254 * mm
@@ -131,3 +132,44 @@ def test_radiation_constant_is_im_gv0_without_loss():
             ref = pr.gV(np.array([0.0 if pr.dz else 1e-6 * g.h]))[0].imag
             assert _radiation_constant(g, i, j) == pytest.approx(ref, rel=1e-9)
             assert _radiation_constant(gl, i, j) == pytest.approx(ref, rel=1e-9)
+
+
+def _overlap_layout(vias, planes=()):
+    lay = Layout()
+    lay.add_rect(0, 0, 4 * mm, 2 * mm)
+    for p in planes:
+        lay.add_plane(p)
+    for x, kw in vias:
+        lay.add_via(x * mm, 1 * mm, **{"drill": 0.3 * mm, **kw})
+    lay.add_port("P", (0, 1 * mm), "-x", 0.5 * mm, 8 * mm)
+    return lay
+
+
+@pytest.mark.parametrize("kind", ["grid", "tri"])
+@pytest.mark.parametrize("second,drill,what", [(1.7, 0.3, "0.2 mm apart"), (1.5, 0.3, "same position"), (1.8, 0.32, "0.3 mm apart"),
+                                               (1.8, 0.3, None), (2.2, 0.3, None)])
+def test_overlapping_vias_warn_once(kind, second, drill, what):
+    if kind == "tri":
+        pytest.importorskip("triangle")
+    lay = _overlap_layout([(1.5, {}), (second, dict(drill=drill * mm))])
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        m = lay.mesh(0.3 * mm, 0.05 * mm, kind=kind)
+        Solver(m, Substrate(3.66, 0.254 * mm), verbose=False)  # splits the barrels: not told again
+    w = [str(x.message) for x in w if "vias overlap" in str(x.message)]
+    assert len(w) == (what is not None)
+    if what:
+        assert what in w[0] and "(1.5, 1) mm" in w[0]
+
+
+def test_overlapping_vias_in_a_stack():
+    """Stacked vias share a position but no height. Spans that only the stack order tells apart are checked by the Solver."""
+    st = Stackup([Dielectric(0.254 * mm, 3.66)] * 3, {"top": 3}, planes={"P1": 1, "P2": 2})
+    for second, n in ((dict(top="P2", bottom="P1"), 0), (dict(bottom="P1", connect=("P2",)), 1)):
+        lay = _overlap_layout([(1.5, dict(bottom="P2")), (1.5, second)], ("P1", "P2"))
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            m = lay.mesh(0.3 * mm, 0.05 * mm)
+            assert not [x for x in w if "vias overlap" in str(x.message)]
+            Solver(m, st, verbose=False)
+        assert len([x for x in w if "vias overlap" in str(x.message)]) == n
