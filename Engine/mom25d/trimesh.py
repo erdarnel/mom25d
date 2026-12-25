@@ -118,16 +118,105 @@ def _densify(coords, step, fixed, ports, tol, closed):
     return pts
 
 
-def _inside_points(geom, d):
-    """One point inside every polygon of geom, preferably >= d from its edge."""
-    out = []
-    for p in getattr(geom, "geoms", [geom]):
-        if p.geom_type != "Polygon" or p.is_empty:
+def _segments(geom):
+    """(start points, end points) of all outline segments of a (multi)polygon."""
+    import shapely
+
+    parts = shapely.get_parts(geom)
+    c, ring = shapely.get_coordinates(shapely.get_rings(parts[shapely.get_type_id(parts) == 3]), return_index=True)
+    k = np.nonzero(ring[1:] == ring[:-1])[0]
+    k = k[np.any(c[k] != c[k + 1], 1)]
+    return c[k], c[k + 1]
+
+
+def _near(pts, a, b, d):
+    """Points within d of any of the segments a-b."""
+    import shapely
+
+    hit = shapely.STRtree(shapely.linestrings(np.stack([a, b], 1))).query(shapely.points(pts), predicate="dwithin", distance=d)[0]
+    return np.isin(np.arange(len(pts)), hit)
+
+
+def _offset(geom, d):
+    """geom.buffer(d) with mitred corners, checked: GEOS (seen with 3.13.1) now and then loses a copper piece or fills a
+    clearance, in about 1 of 1000 random layouts (decision 56). Points just beyond the offset outline tell; then the strip
+    along every outline segment is added or cut one by one, which gives the same shape but with round corners."""
+    import shapely
+
+    if geom.is_empty:
+        return geom
+    out = geom.buffer(d, join_style="mitre")
+    a, b = _segments(geom)
+    n = np.stack([a[:, 1] - b[:, 1], b[:, 0] - a[:, 0]], 1)
+    n *= 1.001 * abs(d) / np.hypot(*n.T)[:, None]
+    p = np.concatenate([a + t * (b - a) + s * n for t in (0.1, 0.3, 0.5, 0.7, 0.9) for s in (1, -1)])
+    p = p[~_near(p, a, b, 1.0005 * abs(d))]
+    p = p[shapely.contains_xy(out, p[:, 0], p[:, 1]) != shapely.contains_xy(geom, p[:, 0], p[:, 1])]
+    # near the new outline or a corner sharper than 80 degrees that is only the tip of a mitred corner
+    if len(p) and not out.is_empty:
+        p = p[~_near(p, *_segments(out), 0.5 * abs(d))]
+    if len(p):
+        first = np.r_[True, np.any(a[1:] != b[:-1], 1)]  # of each ring
+        start = np.nonzero(first)[0]
+        prev = np.arange(len(a)) - 1
+        prev[start] = np.r_[start[1:], len(a)] - 1
+        u = (b - a) / np.hypot(*(b - a).T)[:, None]
+        sharp = a[np.sum(u * u[prev], 1) < -np.cos(np.radians(80))]
+        if len(sharp):
+            p = p[cKDTree(sharp).query(p)[0] > 6 * abs(d)]
+    if not len(p):
+        return out
+    strips = shapely.union_all(shapely.buffer(shapely.linestrings(np.stack([a, b], 1)), abs(d), quad_segs=4))
+    return geom.union(strips) if d > 0 else geom.difference(strips)
+
+
+def _split_at_nodes(V, S, tol):
+    """Segments S with every segment split at the vertices of V lying on it (within tol). A clearance that touches the middle of
+    a board edge gives such a vertex; left in, rounding makes the segments cross and Triangle can crash."""
+    import shapely
+
+    tree = shapely.STRtree(shapely.linestrings(V[S]))
+    v, s = tree.query(shapely.points(V), predicate="dwithin", distance=tol)
+    on = (S[s, 0] != v) & (S[s, 1] != v) & np.isin(v, S)
+    if not on.any():
+        return S
+    v, s = v[on], s[on]
+    new = [np.delete(S, np.unique(s), 0)]
+    for k in np.unique(s):
+        a, b = S[k]
+        m = v[s == k]
+        m = m[np.argsort((V[m] - V[a]) @ (V[b] - V[a]))]
+        c = np.r_[a, m, b]
+        new.append(np.stack([c[:-1], c[1:]], 1))
+    return np.unique(np.sort(np.concatenate(new), 1), axis=0)
+
+
+def _faces(V, S, parts, tol, shift):
+    """(one point inside, index into `parts`, or -1 for none) of every face enclosed by the segments of the graph V, S.
+
+    parts : the areas (geometries or None) to mesh separately; a face belongs to the one that covers most of it. Vertices of
+            the graph can lie up to `shift` from the outline of the parts, so only faces whose point is further away than
+            that are decided by the point alone, the others by the areas."""
+    import shapely
+
+    lines = shapely.union_all(shapely.linestrings(V[S]))  # splits crossing segments, as Triangle does
+    faces = shapely.get_parts(shapely.polygonize(shapely.get_parts(lines)))
+    faces = faces[2 * shapely.area(faces) > 1e-6 * tol * shapely.length(faces)]
+    pts = shapely.point_on_surface(faces)
+    # it can lie on the outline (GEOS 3.13.1, round coordinates), where Triangle overlooks it: then the deepest point
+    edge = shapely.distance(shapely.boundary(faces), pts) < 1e-3 * shapely.area(faces) / shapely.length(faces)
+    for i in np.nonzero(edge)[0]:
+        pts[i] = shapely.get_point(shapely.maximum_inscribed_circle(faces[i], 0.01 * faces[i].area / faces[i].length), 0)
+    share = np.zeros((len(faces), len(parts)))
+    for i, g in enumerate(parts):
+        if g is None or g.is_empty:
             continue
-        q = p.buffer(-d)
-        q = max(getattr(q, "geoms", [q]), key=lambda g: g.area) if not q.is_empty else p
-        out.append(q.representative_point().coords[0])
-    return out
+        near = shapely.dwithin(g.boundary, pts, shift)
+        share[~near, i] = shapely.intersects(g, pts[~near])
+        share[near, i] = shapely.area(shapely.intersection(faces[near], g)) / shapely.area(faces[near])
+    best = np.argmax(share, 1) if len(faces) else np.zeros(0, int)
+    top = share[np.arange(len(faces)), best]
+    return shapely.get_coordinates(pts).reshape(-1, 2), np.where(top > 1 - share.sum(1), best, -1)
 
 
 def _fixed(x):
@@ -219,7 +308,7 @@ def triangulate_layout(layout, max_cell, edge_cell=None, min_angle=20.0, max_asp
             # cut the feeds out of the snapped copper (cut vertices lie exactly on
             # the feed boundary), then drop slivers < 2 snap wide along the feeds
             region = copper.difference(feeds_geom)
-            region = region.buffer(-snap, join_style="mitre").buffer(snap, join_style="mitre")
+            region = _offset(_offset(region, -snap), snap)
         polys = [p for p in getattr(region, "geoms", [region])
                  if p.geom_type == "Polygon" and p.area > tol * max_cell]
         reg = shapely.union_all(polys) if polys else None
@@ -228,7 +317,7 @@ def triangulate_layout(layout, max_cell, edge_cell=None, min_angle=20.0, max_asp
         # and interior of the non-feed copper
         offset_lines, band, interior = [], None, reg
         if e and polys:
-            inner = copper.buffer(-e, join_style="mitre")
+            inner = _offset(copper, -e)
             interior = reg.intersection(inner)
             band = reg.difference(inner)
             lines = inner.boundary.intersection(reg).simplify(0.05 * e)
@@ -264,15 +353,13 @@ def triangulate_layout(layout, max_cell, edge_cell=None, min_angle=20.0, max_asp
                 on |= _on_feed_boundary(c, pt, tol)
             if on.any():
                 d, k = ftree.query(c[on])
-                ok = d < d_merge
+                ok = d < 1.001 * d_merge  # same rule as _dedupe, whatever the rounding
                 idx = np.nonzero(on)[0][ok]
                 c[idx] = fixed[k[ok]]
             return c
 
         # PSLG of the non-feed copper
-        P, S, holes = [], [], []
-        drills = []  # via centres inside a drill constraint circle
-        drill_geom = []
+        P, S = [], []
 
         def add(pts, closed):
             n0 = len(P)
@@ -283,15 +370,6 @@ def triangulate_layout(layout, max_cell, edge_cell=None, min_angle=20.0, max_asp
         for p in polys:
             for r in [p.exterior, *p.interiors]:
                 add(_densify(snap_to_feeds(r.coords), s_edge, fixed, ports, tol, True), True)
-            for r in p.interiors:
-                # hole points must lie in empty space: not on copper islands inside the
-                # hole, not on feeds / gap bridges (meshed on their own), not on slivers
-                # dropped from `polys`; a bridge can split the clearance into several
-                # pockets, so one point in each empty piece
-                h = Polygon(r).difference(copper if feeds_geom is None else copper.union(feeds_geom))
-                for part in getattr(h, "geoms", [h]):
-                    if part.geom_type == "Polygon" and part.area > tol * tol:
-                        holes.append(part.representative_point().coords[0])
         for ln in offset_lines:
             add(_densify(snap_to_feeds(ln), s_edge, fixed[:0], [], tol, False), False)
         for v in vias:
@@ -301,8 +379,6 @@ def triangulate_layout(layout, max_cell, edge_cell=None, min_angle=20.0, max_asp
                 a = np.arange(7) * np.pi / 3
                 ring = np.c_[v.xy[0] + 0.5 * v.drill * np.cos(a), v.xy[1] + 0.5 * v.drill * np.sin(a)]
                 add(_densify(ring, s_edge, fixed[:0], [], tol, True), True)
-                drills.append(v.xy)
-                drill_geom.append(Polygon(ring).buffer(0.1 * v.drill))
 
         lay_nodes, lay_tris = [], []
         if P:
@@ -315,21 +391,21 @@ def triangulate_layout(layout, max_cell, edge_cell=None, min_angle=20.0, max_asp
             # pass 1: edge band from its points only (anisotropic, no refinement);
             # pass 2: interior, refined to min_angle. No Steiner points on any
             # segment (YY), so both passes and the feeds share their nodes.
-            # (closed loops inside the interior -- drill circles -- need their own
-            # hole point in pass 1)
-            cut1 = interior
-            if drill_geom and interior is not None:  # hole points must avoid the drills
-                cut1 = interior.difference(shapely.union_all(drill_geom))
-            passes = [(band, cut1, drills, "pYYQ"),
-                      (interior, band, [], f"pq{min_angle:g}a{_fixed(amax)}YYQ")]
-            for keep, cut, extra, opts in passes:
-                if keep is None or keep.is_empty:
+            # Triangle fills everything the segments enclose, so every face that does
+            # not belong to the pass gets a hole point. The faces are those of the
+            # segments themselves: a clearance can also be shut in by several copper
+            # pieces that touch in points only (decision 56).
+            S = _split_at_nodes(V, S, 0.01 * tol)
+            parts = [band, interior]
+            fp, part = _faces(V, S, parts, tol, tol + d_merge)
+            for i, opts in enumerate(["pYYQ", f"pq{min_angle:g}a{_fixed(amax)}YYQ"]):
+                keep = parts[i]
+                if keep is None or keep.is_empty or not np.any(part == i):
                     continue
-                hp = holes + list(extra)
-                hp += _inside_points(cut, 0.1 * (e or max_cell)) if cut is not None else []
+                hp = fp[part != i]
                 pslg = dict(vertices=V, segments=S)
-                if hp:
-                    pslg["holes"] = np.asarray(hp)
+                if len(hp):
+                    pslg["holes"] = hp
                 out = triangle.triangulate(pslg, opts)
                 if size is not None and keep is interior and "triangles" in out and len(out["triangles"]):
                     out = _refine_to_size(out, size, amax, min_angle)
@@ -349,7 +425,7 @@ def triangulate_layout(layout, max_cell, edge_cell=None, min_angle=20.0, max_asp
         uniq, inv = np.unique(grp, return_inverse=True)
         N, T = N[uniq], inv[T]
         T = T[(T[:, 0] != T[:, 1]) & (T[:, 1] != T[:, 2]) & (T[:, 0] != T[:, 2])]
-        _check_conforming(N, T, copper, tol, name)
+        _check_conforming(N, T, copper if feeds_geom is None else copper.union(feeds_geom), tol, name)
         nodes.append(N)
         tris.append(T + off)
         tl.append(np.full(len(T), li))
@@ -378,7 +454,9 @@ def _merge(P, tol):
 
 def _check_conforming(N, T, copper, tol, name):
     """Free edges (one triangle) must lie on the copper boundary, and no
-    edge may be shared by more than two triangles (overlapping passes)."""
+    edge may be shared by more than two triangles (overlapping passes); no
+    triangle may lie outside the copper (a filled clearance) and no copper
+    piece may be missing."""
     import shapely
 
     e = np.sort(np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), 1)
@@ -386,9 +464,26 @@ def _check_conforming(N, T, copper, tol, name):
     if np.any(cnt > 2):
         x, y = N[u[cnt > 2][0]].mean(0) * 1e3
         raise ValueError(f"layer {name}: overlapping triangles near ({x:.4g}, {y:.4g}) mm")
+    cen = N[T].mean(1)
+    a, b = _segments(copper)
+    out = ~shapely.contains_xy(copper, cen[:, 0], cen[:, 1])
+    out[out] = ~_near(cen[out], a, b, 10 * tol)
+    if np.any(out):
+        x, y = cen[np.argmax(out)] * 1e3
+        raise ValueError(f"layer {name}: triangles outside the copper near ({x:.4g}, {y:.4g}) mm")
+    # every copper piece must be meshed (free edges alone do not show a piece left out)
+    u1, u2 = N[T[:, 1]] - N[T[:, 0]], N[T[:, 2]] - N[T[:, 0]]
+    pieces = shapely.get_parts(copper)
+    pieces = pieces[shapely.area(pieces) > 5 * tol * shapely.length(pieces)]  # wider than 10 tol
+    t, k = shapely.STRtree(pieces).query(shapely.points(cen), predicate="intersects")
+    got = np.bincount(k, 0.5 * np.abs(u1[t, 0] * u2[t, 1] - u1[t, 1] * u2[t, 0]), len(pieces))
+    if np.any(got < 0.5 * shapely.area(pieces)):
+        x, y = shapely.get_coordinates(pieces[np.argmax(got < 0.5 * shapely.area(pieces))].representative_point())[0] * 1e3
+        raise ValueError(f"layer {name}: copper left out near ({x:.4g}, {y:.4g}) mm")
     free = u[cnt == 1]
     mid = N[free].mean(1)
-    inside = shapely.contains_xy(copper.buffer(-10 * tol), mid[:, 0], mid[:, 1])
+    inside = shapely.contains_xy(copper, mid[:, 0], mid[:, 1])
+    inside[inside] = ~_near(mid[inside], a, b, 10 * tol)
     if np.any(inside):
         x, y = mid[np.argmax(inside)] * 1e3
         raise ValueError(f"layer {name}: non-conforming triangulation (hanging node near "

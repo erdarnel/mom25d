@@ -609,7 +609,8 @@ edge_cell, kind=...)`:
     coarsens to `max_cell`. `max_aspect = 1/tan(min_angle)` gives an
     isotropic mesh.
   - Copper is snapped to 0.05·`edge_cell` to remove CAD slivers; a check
-    refuses hanging nodes and overlapping triangles. `mesh.quality()`
+    refuses hanging nodes, overlapping triangles, filled clearances and
+    missing copper. `mesh.quality()`
     returns the smallest angle and the largest aspect ratio R/2r.
 
 | layout | grid N (min angle) | tri, aspect 5 | tri, isotropic 20° |

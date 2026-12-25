@@ -156,3 +156,86 @@ def test_tri_oblique_ports():
     np.testing.assert_allclose(r1.S, r0.S, atol=5e-3)
     with pytest.raises(ValueError):  # the tensor grid cannot hold an oblique feed
         lay.mesh(0.4 * mm, 0.06 * mm)
+
+
+def _random_layout(seed):
+    """(layout, edge cell, cell size, copper as drawn): a pour with clearances round random lines, via pads that just touch copper edges (or
+    miss them by up to a few um), sometimes a gap port."""
+    import shapely
+    from shapely import affinity
+    from shapely.geometry import Point, Polygon, box
+
+    r = np.random.default_rng(seed)
+    gap, sig = r.choice([0.1, 0.15, 0.25]), []
+    for _ in range(r.integers(2, 6)):
+        x, y = r.uniform(1, 5, 2)
+        a = r.choice([0, 0, 90, 45, 30, r.uniform(0, 180)])
+        line = box(x - r.uniform(0.3, 1.2), y - 0.15, x + r.uniform(0.3, 1.2), y + 0.15)
+        sig.append(affinity.rotate(line, a, origin=(x, y)))
+    s = shapely.union_all(sig)
+    pour = box(0, 0, 6, 6).difference(s.buffer(gap, quad_segs=int(r.choice([4, 8, 16]))))
+    lay, b, xy = Layout(), pour.boundary, []
+    for _ in range(r.integers(2, 12)):
+        rad, p = r.choice([0.15, 0.2, 0.3]), b.interpolate(r.uniform(0, b.length))
+        q = b.interpolate(b.project(p) + 1e-3)
+        t = np.array([q.x - p.x, q.y - p.y])
+        t /= np.hypot(*t) + 1e-30
+        n = np.array([-t[1], t[0]]) * r.choice([1, -1])
+        c = np.array([p.x, p.y]) + n * (rad + r.choice([0, 1e-4, 1e-3, 3e-3, -1e-3, -0.02, 0.05]))
+        if all(np.hypot(*(c - v)) > 0.62 for v in xy):
+            xy.append(c)
+            lay.add_via(c[0] * mm, c[1] * mm, drill=rad * mm, pad=2 * rad * mm)
+    lay.add_polygon(affinity.scale(shapely.union_all([pour, s]), mm, mm, origin=(0, 0)))
+    if r.random() < 0.5:
+        p, a = b.interpolate(r.uniform(0, b.length)), np.radians(r.choice([0, 90, r.uniform(0, 360)]))
+        p, t = np.array([p.x, p.y]), np.array([np.cos(a), np.sin(a)])
+        lay.add_gap_port("G", tuple((p - 0.2 * t) * mm), tuple((p + 0.3 * t) * mm), 0.12 * mm)
+    e, d = float(r.choice([0, 0.02, 0.03, 0.05, 0.08])) * mm, float(r.choice([0.2, 0.3, 0.45])) * mm
+    drawn = shapely.union_all([lay._poly_union("top")] + [Point(v.xy).buffer(v.pad / 2, quad_segs=8) for v in lay.all_vias()]
+                              + [Polygon(p.corners()) for p in lay.ports + lay.lumped])
+    return lay, e, d, drawn
+
+
+# decision 56. Before: 268, 2235, 6339 copper left out and 1882, 2938 a clearance filled, all without an error; 17644 a line left out;
+# 898, 4931 crash of the triangulator; 27, 38 "overlapping triangles"; 19212 "hanging node". 16018: shapely's point_on_surface lies on the outline
+@pytest.mark.parametrize("seed", [27, 38, 268, 898, 1882, 2235, 2938, 4931, 6339, 16018, 17644, 19212])
+def test_tri_mesh_is_the_copper_as_drawn(seed):
+    from mom25d.trimesh import triangulate_layout
+
+    lay, e, d, drawn = _random_layout(seed)
+    N, T, *_ = triangulate_layout(lay, d, e or None)
+    P = N[T]
+    u, v = P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]
+    area = 0.5 * np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]).sum()
+    assert abs(area - drawn.area) < 0.2 * (0.05 * min(e or d, d)) * drawn.length  # the copper is snapped to 0.05 edge_cell
+
+
+@pytest.mark.parametrize("edge", [0.05, None])
+def test_tri_clearance_between_touching_pieces(edge):
+    """Two C-shaped pieces that meet in two corner points shut in a clearance that is no hole of either. Before decision 56:
+    "overlapping triangles" with an edge cell, and without one the 2 x 2 mm clearance was meshed as copper, without an error."""
+    from shapely.geometry import Polygon
+
+    lay = Layout()
+    left = [(0, 0), (2, 0), (2, 1), (1, 1), (1, 3), (2, 3), (2, 4), (0, 4)]
+    right = [(4, 0), (2, 1), (3, 1), (3, 3), (2, 3), (4, 4)]
+    polys = [Polygon(np.array(p) * mm) for p in (left, right)]
+    for p in polys:
+        lay.add_polygon(p)
+    m = lay.mesh(0.3 * mm, edge and edge * mm, kind="tri")
+    assert m.area.sum() == pytest.approx(sum(p.area for p in polys), rel=5e-3)
+
+
+def test_tri_check_refuses_wrong_copper():
+    from shapely.geometry import box
+
+    from mom25d.trimesh import _check_conforming
+
+    N = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], float) * mm
+    T = np.array([[0, 1, 2], [0, 2, 3]])
+    one, other = box(0, 0, 1 * mm, 1 * mm), box(2 * mm, 0, 3 * mm, 1 * mm)
+    _check_conforming(N, T, one, 1e-6, "top")
+    with pytest.raises(ValueError, match="copper left out"):
+        _check_conforming(N, T, one.union(other), 1e-6, "top")
+    with pytest.raises(ValueError, match="outside the copper"):
+        _check_conforming(N, T, box(0, 0, 1 * mm, 0.3 * mm), 1e-6, "top")

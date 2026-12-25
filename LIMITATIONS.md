@@ -77,6 +77,7 @@ result assumes anyway (infinite layers, PEC ground, sheet copper, ...) is in [AS
 |---|---|---|
 | Before 2026-10-15 `kind="tri"` meshes ignored `max_cell` in interiors (D37) | Old models: coarse pours; plane openings unresolved | Re-mesh old models; at the same `max_cell` N now grows (~45 % on a line section): choose `max_cell` for pours on purpose |
 | Grid mesh staircases oblique copper | +0.9 mm electrical length on an 8.5 mm 45 deg line | `kind="tri"` |
+| Before 2026-12-25 `kind="tri"` could fill a clearance between copper pieces that touch in points, or drop a piece (D56) | "overlapping triangles near ..."; without `edge_cell` no error: copper area too large or too small | Re-mesh old models that have via pads just touching other copper and compare `mesh.area.sum()` |
 | CAD slivers / near-duplicate points | Tiny angles, hanging nodes | Clean the DXF (close polylines, delete zero-length lines); copper snaps to 0.05 edge_cell |
 | Wide pours cost many unknowns since the mesh fix (D37) | Large N from smooth pour interiors | `mesh(size=trimesh.graded_size(...))` (D38): fine near the lines, coarse far away; validated max |dS| 0.003 vs uniform on a line section |
 

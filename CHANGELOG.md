@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Fixed: `kind="tri"` meshes with copper pieces that touch in points** (decision 56), e.g. a via pad that just touches the pour. The clearance they shut in was
+  filled with triangles: with an edge cell the mesher stopped with "overlapping triangles near ..."; **without `edge_cell` the clearance became copper
+  without an error**. Of random layouts made to provoke it about 2.5 % stopped with an error; now none of 7800.
+- **Fixed: copper left out or a clearance filled without an error** in about 1 of 1000 of these layouts (a fault of the geometry library in offsetting shapes,
+  now detected and worked around), and crashes of the triangulator where a clearance just touches a copper edge.
+- New checks after meshing: "triangles outside the copper" and "copper left out". Meshes that were right before are unchanged, except for single nodes where
+  copper touches in a point, and small differences (about 1 % in the number of triangles) with `size=`.
 - **Results change: the voltage of gap ports, lumped parts and S-parameter blocks is spread over the gap by default** (decision 55), like the lumped port of
   a 3-D solver, instead of across a cut in the middle of the bridge (which adds capacitance). Against Palace, 5-30 GHz: 200 ohm in a 0.5 mm gap, rms S11 error
   0.10 -> 0.03 (linear); line end gaps of 0.1-0.5 mm 0.07-0.11 -> 0.04. A 0.1 mm gap on 0.127 mm laminate is about equal. The old result: `source="delta"` in

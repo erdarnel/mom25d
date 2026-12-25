@@ -989,6 +989,19 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
       pads the bare copper beside a pad was driven too, a voltage round a closed loop (50 ohm: S21 0.996 instead of 0.667 at 1 GHz).
     - `rfpcb` stores the source with every result and refuses error boxes from another one.
 
+56. **Mesher: faces of the segment graph, not holes of polygons** (2026-12-25, `trimesh._faces`, `_offset`, `_split_at_nodes`, `_check_conforming`). Triangle
+    fills everything the segments enclose unless a hole point says otherwise. Hole points used to come from the interior rings of the copper polygons; a
+    clearance shut in by several pieces that touch in points only (a via pad tangent to the pour, after the snap to 0.05 edge_cell) is a ring of none
+    of them. Both passes filled it: "overlapping triangles"; without `edge_cell` there is one pass and the clearance became copper silently.
+    - Now every face of the segments is given to the band, the interior or neither (by the area it shares with them when its inner point lies near
+      an outline, since feed nodes can move vertices by up to 0.15 edge_cell) and gets a hole point in the passes it does not belong to.
+    - Segments are split at vertices lying on them: a clearance touching the middle of a board edge gave crossings by rounding and a segmentation fault.
+    - GEOS 3.13.1 `buffer(-d)` now and then drops a piece or fills a hole (about 1 of 1000 random layouts; no error). `_offset` tests points just beyond
+      the offset outline and falls back to cutting the strip along every segment (round instead of mitred corners).
+    - shapely's `point_on_surface` can lie on the outline, where Triangle ignores it: then the centre of the largest inscribed circle.
+    - Checks: triangles outside the copper, copper pieces left out. Random layouts (`tests/test_trimesh.py::_random_layout`): 112 of 4404 stopped with an error or
+      crashed and 5 were wrong silently before; now 0 of 7800. 180 000 triangles with 3000 vias: 5.6 -> 5.9 s.
+
 ## Validation baseline (keep these numbers when changing things)
 
 - εr=1 slab vs images: < 1e-6 (relative to 1/4πR), 1–30 GHz.
