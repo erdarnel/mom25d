@@ -94,6 +94,7 @@ Bare module names are in `Engine/mom25d/`.
 | `trimesh.py` | unstructured mesh (`kind="tri"`): structured port feeds + constrained Delaunay (Triangle) with `min_angle` |
 | `freqinterp.py` | `FreqInterp`: Z filled at anchor frequencies, W = jw Z e^{+jk_e R} Lagrange-interpolated in between (`sweep(..., interp=)`) |
 | `antipad.py` | `FrillModel`: via-through-plane antipads, ring-expanded aperture field, C / C_ff blocks |
+| `uneven.py` | `UnevenField`: the part of an antipad's field that varies round the via (cos / sin m phi), decision 58 |
 | `lumped.py` | component values (R, L, C, series, parallel, text, Touchstone, series_from_s2p) |
 | `_fast.py` | optional numba kernels for the fill (`group_vals`, `scatter`, `far_entries`, scipy-identical spline lookup); used when numba imports and `MOM25D_NUMBA` != 0 |
 | `hmatrix.py` | `HOperator`: cluster tree, ACA far blocks, exact sparse near field, dense via/antipad parts, GMRES with near-field LU (`Solver(method="hmatrix")`) |
@@ -128,6 +129,7 @@ Bare module names are in `Engine/mom25d/`.
 | `Engine/tests/test_trimesh.py` | tri mesh: angle bound, port cuts, exact area, through line, notch vs openEMS, 45-degree line length, shunt via vs openEMS (~45 s) |
 | `Engine/tests/test_gcpw.py` | GCPW ports: strip/via geometry, pour joins feed grounds, grouping, `port_grounds`, GCPW feeds vs openEMS (~50 s) |
 | `Engine/tests/test_freqinterp.py` | Z interpolation: Lagrange window/weights, interpolated vs exact notch sweep (< 1e-3, exact at anchors), error report (~1.5 min) |
+| `Engine/tests/test_uneven.py` | uneven antipad field: radial transforms, two antipads vs the meshed openings of `aperture.py`, caged via through two planes vs Palace (~1 min) |
 | `Engine/tests/test_antipad.py` | antipad frills: ring Hankel transforms, via split / unknowns, capacitance vs rings & hole size, trend vs openEMS (0.4 / 0.7 / 1.2 mm) (~2.5 min) |
 | `Engine/tests/test_lumped.py` | lumped components: values / Touchstone, series & shunt R vs circuit, Woodbury == direct loading (2-port component), overrides, open gap, series C vs openEMS (~1 min) |
 | `Engine/tests/test_hmatrix.py` | compressed solver: partition tiles Z exactly (random + grid points), matvec vs dense, S vs dense (GCPW + vias, + lumped C), auto method (~2.5 min) |
@@ -421,6 +423,7 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
      m = 0 aperture mode; a hole extending under a trace makes its L2
      return current detour -> cos/sin phi modes (magnetostatic coupling to
      horizontal currents) are the next step if large antipads matter.
+     (Done: decision 58; +3.6 deg, |S11| 0.11.)
      Note: without the antipad model the 0.7 mm S21 phase is closer (0.9
      deg) but |S11| worse (0.33 vs 0.22).
    - Refined openEMS references (`ref_plane_openems.py plane_stitch <anti>
@@ -1006,6 +1009,18 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     overlap in any stack (same two layers, or both to "gnd") are told when meshing, the others by the Solver, which knows the stack order; once per pair and mesh.
     Stacked vias are fine. Shunt via 0.3 mm in a 0.556 mm line on 0.254 mm, |S21| at 20 GHz (linear): one via 0.117; two at 0.05 / 0.1 / 0.2 mm 0.111 / 0.090 / 0.335;
     touching (0.3 mm) 0.065. Same position: singular matrix (full-wave), largest singular value of S 2.3 (quasi-static).
+58. **Uneven field in antipads** (2026-12-25, `uneven.py`, `mesh.FRILL_UNEVEN = (2, 2, 2)`, tests `test_uneven.py`). `antipad.py` lets the field of an opening be
+    axisymmetric only. A line that runs over the opening to the via comes in from one side; for the part of the field that varies round the via the opening then
+    acted as solid copper: too little inductance under the line, match too good, S21 phase ahead. An effect of the ends, so it is there for short vias too.
+    - 16 more unknowns per opening: cos / sin(m phi), m = 1, 2, two radial shapes of the type E = -grad(R c) and two of E = z x grad(Q c). All blocks spectral:
+      P (TM) and X (TE) potentials per shape, input admittances per side, transfer admittances between the plates of a closed section, neighbouring openings, traces,
+      vertical currents. They do not couple to the rings of the same axis. (3, 3, 3) changes S11 by up to 0.3 dB, S21 phase by 0.4 deg.
+    - **Trap:** P and X of a "Q" shape fall slowly with distance and their trace fields cancel only over both triangles of an RWG: cut off by whole basis functions.
+      Cut-off `CUT` = 15 section heights: same as 120 within 0.01 dB and 0.1 deg. **Trap:** a distance table with equal steps gets too coarse with a longer cut-off.
+    - Palace, S21 phase error (deg) at 10 / 20 / 30 GHz, before -> now: 2 planes +7 / +13 / +18 -> +0.4 / +0.1 / +0.4; 5 planes +5 / +9 / +16 -> +0.1 / -0.3 / -0.3;
+      10 planes +4 / +9 / +17 -> -0.1 / -0.6 / +1.0. |S11| error now up to 0.07 (linear), cause not known. One plane (openEMS, 15 GHz): 1.2 mm hole S21 +4.5 -> -0.7 deg.
+    - Time: 10-plane test via 47 -> 54 s per frequency (busy machine); most of it was and is the ring spectra (`_struve`), computed anew for every section.
+    - The old result: `mom25d.mesh.FRILL_UNEVEN = None` before meshing.
 
 ## Validation baseline (keep these numbers when changing things)
 

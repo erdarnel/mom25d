@@ -22,6 +22,7 @@ import numpy as np
 _DIRS = {"+x": (1, 0), "-x": (-1, 0), "+y": (0, 1), "-y": (0, -1)}
 SOURCES = ("auto", "sheet", "delta")  # how a lumped component or gap port drives its bridge (Layout.add_lumped)
 FRILL_RINGS = 4  # radial potential basis functions per antipad (antipad.py)
+FRILL_UNEVEN = (2, 2, 2)  # uneven field in an antipad (uneven.py): highest cos/sin(m phi), radial shapes "e", "h"; None: off
 
 
 @dataclass
@@ -1143,7 +1144,9 @@ class Mesh:
                     self.frills.append(shared[g, b])
         self.level_order = list(order)
         self.n_vias = len(self.via_segments)
-        self.n_frills = sum(fr["nr"] for fr in self.frills)  # frill unknowns (rings)
+        self.frill_uneven = FRILL_UNEVEN
+        nu = 2 * FRILL_UNEVEN[0] * sum(FRILL_UNEVEN[1:]) if FRILL_UNEVEN else 0
+        self.n_frills = sum(fr["nr"] + nu for fr in self.frills)  # frill unknowns: all rings, then the uneven fields
         self.via_tris = [g["top_tris"] for g in self.via_segments]
         self._count()
 

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Results change: the field in an antipad may vary round the via** (decision 58). Before, a line running over the opening to its via saw solid plane, so
+  the match came out too good and the delay too short, for short vias too. Every via with `antipad=` changes. Caged via through 2 planes, 10 GHz: S11 -41 -> -17.6 dB
+  (Palace -16.3 dB). S21 phase against Palace, 2 / 5 / 10 planes, 10-30 GHz: 4-18 deg off -> within 1 deg. |S11| is still up to about 0.07 (linear) off.
+  16 more unknowns per opening. The old result: `mom25d.mesh.FRILL_UNEVEN = None` before meshing.
 - **New: warning for overlapping and duplicate vias** (decision 57) when meshing, with their numbers and positions. The solver takes them as separate barrels: on a
   shunt via (0.3 mm) a second one 0.2 mm away changed |S21| from 0.117 to 0.335 (linear, 20 GHz), and one at the same position gave a singular matrix or
   a non-passive result. Before the mesher fix below, "tri" meshes with an edge cell mostly stopped with "overlapping triangles" for overlapping barrels. Results do not change.

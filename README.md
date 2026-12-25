@@ -182,11 +182,10 @@ lay.add_via(2*mm, 0, 0.3*mm, top="top", bottom="gnd", connect=("L2",))  # ground
   on a refined FDTD mesh (stitched transition, `Engine/tests/test_antipad.py`,
   15 GHz): 0.7 mm antipad S21 within 2.2°, |S21| within 0.011; hole-size
   effect 0.7 → 0.4 mm −5.4 vs −6.5° in S21 (|S11| 0.37 vs 0.38), 0.7 →
-  1.2 mm +6.5 vs +4.1° (|S11| 0.17 vs 0.05). Small and medium holes are
-  well captured; holes much larger than the pad overshoot, because only
-  the symmetric aperture mode is modelled (a return current detouring
-  around a large hole under a trace needs the cos φ / sin φ modes). The
-  plane has zero thickness.
+  1.2 mm +3.6 vs +4.1° (|S11| 0.11 vs 0.05). The part of the field that
+  varies round the via (cos φ, sin φ, ...), which a trace over a large hole
+  needs, is included (`uneven.py`, decision 58): 16 more unknowns per hole.
+  The plane has zero thickness.
 - Validation (`Engine/tests/test_planes.py`): each section equals its own stack to
   1e-12 (kernels) / 1e-6 (S); full-height via = closed-form radial line;
   partial vias match the image series. Top → via through L2 (0.7 mm

@@ -6,7 +6,7 @@ import sys, os, json, numpy as np, gmsh
 out = sys.argv[1]; O = lambda k: "--" + k in sys.argv
 arg = lambda k, v: float(next((q.split("=")[1] for q in sys.argv if q.startswith(f"--{k}=")), v))
 os.makedirs(out, exist_ok=True)
-T, NP, ER, TD, W, R, RA, RP = 0.17, 10, 3.4, 0.004, 0.36, 0.15, 0.6, 0.25
+NP = int(arg('NP', 10)); T, ER, TD, W, R, RA, RP = 0.17, 3.4, 0.004, 0.36, 0.15, 0.6, 0.25
 L, Y, AIR, h0 = arg("L", 4.5), arg("Y", 4.0), arg("air", 3.0), arg("h", 0.05)
 PW, PH = 1.6, 1.2                       # port window: half width, height over the line (mm)
 zt = (NP + 1) * T; zp = [(k + 1) * T for k in range(NP)]
@@ -104,7 +104,7 @@ def lines(Q):
     q = np.full((len(Q), 5, 3), np.nan); q[:, :4] = X[Q[:, [0, 1, 2, 0]]]; q = q.reshape(-1, 3); return go.Scatter3d(x=q[:, 0], y=q[:, 1], z=q[:, 2], mode="lines", line=dict(color="#9aa4ae", width=1), name="mesh", visible=False)
 sg = lab[P][:, 0] == sig
 fig = go.Figure([mesh3(P[~sg], "#b87333", "planes and cage vias (PEC)", 0.35), mesh3(P[sg], "#ffcf40", "line, pads, signal via (PEC)", 1), mesh3(tri(port[0]), "#4da3ff", "wave port 1", 0.5), mesh3(tri(port[1]), "#5fd38d", "wave port 2", 0.5), lines(P)])
-fig.update_layout(template="plotly_dark", paper_bgcolor="#111418", title=f"FEM (Palace) model: {'straight line' if thru else 'caged via, ten planes'}, half model (magnetic wall y = 0), {len(e)} tets", scene=dict(aspectmode="data", camera=dict(projection=dict(type="orthographic")), xaxis_title="x (mm)", yaxis_title="y (mm)", zaxis_title="z (mm)"),
+fig.update_layout(template="plotly_dark", paper_bgcolor="#111418", title=f"FEM (Palace) model: {'straight line' if thru else f'caged via, {NP} planes'}, half model (magnetic wall y = 0), {len(e)} tets", scene=dict(aspectmode="data", camera=dict(projection=dict(type="orthographic")), xaxis_title="x (mm)", yaxis_title="y (mm)", zaxis_title="z (mm)"),
     updatemenus=[dict(type="buttons", direction="right", x=0, y=1.02, font=dict(color="#111418"), buttons=[dict(label="Show mesh", method="restyle", args=[{"visible": True}, [4]]), dict(label="Hide mesh", method="restyle", args=[{"visible": False}, [4]])])])
 fig.write_html(out + "/model_3d.html", include_plotlyjs=True, config=dict(responsive=True)); gmsh.finalize()
 fr = [2, 5, 10, 15, 20, 25, 30]

@@ -61,7 +61,7 @@ class SectionKernels:
     """Kernels of the via pieces of one stack section (a Stackup without inner planes) at one frequency.
 
     spans : [(zb, zt)] distinct pieces, on interfaces, measured from the section's bottom. Functions are numbered
-    2 * span + (0: p, 1: l). levels : metal level names of the section."""
+    2 * span + (0: p, 1: l). levels : metal level names of the section. rho_max None: no tables (plate_current only)."""
 
     def __init__(self, freq, sec, spans, rho_max):
         self.k0 = k0 = 2 * np.pi * freq / C0
@@ -93,6 +93,8 @@ class SectionKernels:
                         self.d[2 * q + f, i] = -st
                     if abs(zi - zb) < tol:
                         self.d[2 * q + f, i] = sb
+        if rho_max is None:
+            return
         tmin = g.t.min()
         kmax_r = max(np.abs(g.kk).max(), k0)
         self.beta = 1.0 / tmin
@@ -202,6 +204,28 @@ class SectionKernels:
         return self._eval(np.asarray(rho, float), self.nf * self.nl + m * self.nf + n)
 
 
+def section_pieces(st, via_spans, on):
+    """{section: (spans, rows)} of the via segments with on: distinct (zb, zt) from the section's bottom; per piece the
+    segment, the number of its span and the coefficients of the segment's l on the piece's p and l."""
+    out, tol = {}, 1e-12
+    for s in range(len(st.bounds) - 1):
+        z0, z1 = float(st.z[st.bounds[s]]), float(st.z[st.bounds[s + 1]])
+        spans, rows = [], []
+        for k in np.nonzero(on)[0]:
+            a, b = via_spans[k]
+            lo, hi = max(a, z0), min(b, z1)
+            if hi - lo <= tol:
+                continue
+            key = (round(lo - z0, 12), round(hi - z0, 12))
+            if key not in spans:
+                spans.append(key)
+            x0, x1 = (2 * (q - a) / (b - a) - 1 for q in (lo, hi))
+            rows.append((k, spans.index(key), 0.5 * (x0 + x1), 0.5 * (x1 - x0)))
+        if rows:
+            out[s] = (spans, rows)
+    return out
+
+
 class ViaWave:
     """Via rows of Z with full-wave vertical currents for one solver (geometry part reused over frequency)."""
 
@@ -220,23 +244,7 @@ class ViaWave:
         self.xy = np.array([v.xy for v in geom.vias], float).reshape(-1, 2)
         self.rad = np.array([0.5 * v.drill for v in geom.vias])
         # pieces per section: (segment, span index, coefficient of the global l on the local p, l)
-        self.pieces = {}
-        tol = 1e-12
-        for s in range(len(st.bounds) - 1):
-            z0, z1 = float(st.z[st.bounds[s]]), float(st.z[st.bounds[s + 1]])
-            spans, rows = [], []
-            for k in np.nonzero(self.on)[0]:
-                a, b = geom.via_spans[k]
-                lo, hi = max(a, z0), min(b, z1)
-                if hi - lo <= tol:
-                    continue
-                key = (round(lo - z0, 12), round(hi - z0, 12))
-                if key not in spans:
-                    spans.append(key)
-                x0, x1 = (2 * (q - a) / (b - a) - 1 for q in (lo, hi))
-                rows.append((k, spans.index(key), 0.5 * (x0 + x1), 0.5 * (x1 - x0)))
-            if rows:
-                self.pieces[s] = (spans, rows)
+        self.pieces = section_pieces(st, geom.via_spans, self.on)
         self.qp = quad_points(m.verts, TRI7_BARY)
         self.qw = TRI7_W[None, :] * m.area[:, None]
         self.size = geom.size
@@ -382,6 +390,8 @@ class ViaWave:
                     for q in np.nonzero(dist == d)[0]:
                         v, sn, c0, c1 = rows[q]
                         Cl[v, o:o + nr] += sd * (c0 * R[:, 2 * sn] + c1 * R[:, 2 * sn + 1])
+        if fm.uneven is not None:  # FrillModel.blocks ran just before at the same frequency
+            Cl += fm._uv[nv:]
         return Cl[self.lin]
 
     def quasi_static(self, greens, IVpad, zs=0.0):

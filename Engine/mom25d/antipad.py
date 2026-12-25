@@ -35,6 +35,8 @@ the openEMS references): the gap capacitance then grows only like
 ln(1/gap) as b -> a, so even a 2 um clearance does not short the via to
 the plane (checked: |S21| 0.94 at 9 GHz vs 0 for connect=); a real plate
 of thickness t adds ~2 pi eps t / ln(b/a), which is not modelled.
+
+The part of the field that varies round the via is in uneven.py.
 """
 
 import numpy as np
@@ -151,14 +153,14 @@ class _SideTL:
     def __init__(self, eps, t, far, k0):
         self.eps, self.t, self.far, self.k0 = np.asarray(eps, complex), np.asarray(t, float), far, k0
 
-    def admittances(self, kr):
+    def admittances(self, kr, pol="e"):
         """y_in (looking into the section, far end terminated) and y_tr
         (current into the far plate per volt on the near plate; None for
-        an open far end), normalised TM (y = eps_r / u)."""
+        an open far end), normalised TM (y = eps_r / u); pol "h": TE (y = u)."""
         kr = np.asarray(kr, complex)
         kk = self.k0 * np.sqrt(self.eps)
         u = np.stack([_csqrt_re_pos(kr**2 - k**2) for k in kk])
-        y = self.eps[:, None] / u
+        y = self.eps[:, None] / u if pol == "e" else u
         x = u * self.t[:, None]
         e = np.exp(-2 * x)
         T = (1 - e) / (1 + e)
@@ -168,7 +170,8 @@ class _SideTL:
         if self.far == "pec":
             Y[n - 1] = y[n - 1] / T[n - 1]
         else:
-            Y[n] = 1.0 / np.sqrt(kr**2 - self.k0**2)
+            u0 = np.sqrt(kr**2 - self.k0**2)
+            Y[n] = 1.0 / u0 if pol == "e" else u0
             Y[n - 1] = y[n - 1] * (Y[n] + y[n - 1] * T[n - 1]) / (y[n - 1] + Y[n] * T[n - 1])
         for i in range(n - 2, -1, -1):
             Y[i] = y[i] * (Y[i + 1] + y[i] * T[i]) / (y[i] + Y[i + 1] * T[i])
@@ -203,10 +206,15 @@ class FrillModel:
         st, m = solver.stack, solver.mesh
         self.frills = list(getattr(m, "frills", []))
         self.offset = np.cumsum([0] + [fr["nr"] for fr in self.frills])  # first unknown of each
-        self.nf = int(self.offset[-1])
+        self.nf = getattr(m, "n_frills", int(self.offset[-1]))  # rings, then the uneven part of the field (uneven.py)
         self.nodes = [ring_nodes(fr["a"], fr["b"], fr["nr"]) for fr in self.frills]
         self.sides = [[(sd, *_section_side(st, fr["plane"], sd)) for sd in (1, -1)]
                       for fr in self.frills]
+        self.uneven = None
+        if self.nf > self.offset[-1]:
+            from .uneven import UnevenField
+
+            self.uneven = UnevenField(self, m.frill_uneven)
 
     def _path(self, sub, eps, k0, extra_to, bmax):
         """Sommerfeld path (the section's LayeredGreens one if any), extended
@@ -286,7 +294,23 @@ class FrillModel:
                     self._charges(C, o, nr, fr, sub, levels, plate, kr, wk, wt, qp, qw, cen, geom, m)
                 if far == "pec":
                     self._vertical(C, o, nr, nodes, fr, s, sd, omega, geom, m, st)
+        if self.uneven is not None:
+            self._k0 = k0
+            self.uneven.blocks(greens, omega, C, F)
+            if geom.via_spans is not None:
+                C[nb:] += self._uneven_vias(omega, geom)[:nv]
         return C, F
+
+    def _uneven_vias(self, omega, geom):
+        """Vertical currents and the uneven field, (2 nv, nf): pulses, then linear functions."""
+        from .viawave import SectionKernels, section_pieces
+
+        st, nv = self.solver.stack, len(geom.via_spans)
+        op = np.zeros(nv, bool) if geom.via_open is None else np.asarray(geom.via_open, bool)
+        pieces = section_pieces(st, geom.via_spans, ~op)
+        secs = {s: SectionKernels(omega / (2 * np.pi), st.section_stack(s), sp, None) for s, (sp, _) in pieces.items()}
+        self._uv = self.uneven.vertical(pieces, secs, np.array([v.xy for v in geom.vias], float).reshape(-1, 2), nv)
+        return self._uv
 
     def _charges(self, C, o, nr, fr, sub, levels, plate, kr, wk, wt, qp, qw, cen, geom, m):
         """Charge columns: C[:, ring j] += -Int (div f) Phi_j dA."""

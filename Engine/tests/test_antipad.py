@@ -49,7 +49,7 @@ def test_ring_spectrum():
 def test_via_split_and_unknowns():
     m = transition(0.7 * mm)
     Solver(m, plane_stack(), verbose=False)
-    assert len(m.frills) == 1 and m.n_frills == M.FRILL_RINGS
+    assert len(m.frills) == 1 and m.n_frills == M.FRILL_RINGS + 2 * M.FRILL_UNEVEN[0] * sum(M.FRILL_UNEVEN[1:])
     fr = m.frills[0]
     up, low = m.via_segments[fr["seg_up"]], m.via_segments[fr["seg_low"]]
     assert (up["top"], up["bottom"], low["top"], low["bottom"]) == ("top", "L2", "L2", "inner")
@@ -86,8 +86,8 @@ def test_antipad_trend_vs_openems():
     the S21 phase the same way as openEMS (refined FDTD mesh, fine 20 um).
     S21 phase change at 15 GHz: 0.7 -> 0.4 mm model -5.4 vs -6.5 deg (the
     normal FDTD mesh gave -8.7: one cell across the 50 um gap); 0.7 -> 1.2
-    mm +6.5 vs +4.1 deg and |S11| 0.17 vs 0.05 -- large holes overshoot:
-    only the axisymmetric aperture field is modelled."""
+    mm +3.6 vs +4.1 deg and |S11| 0.11 vs 0.05 (with the axisymmetric
+    aperture field alone +6.5 deg and 0.17-0.20, decision 58)."""
     idx = [36, 58]  # 9.5, 15 GHz
     ref = {}
     for ap, name in ((0.4, "plane_stitch_anti400_fine20"), (0.7, "plane_stitch_anti700_fine20"),
@@ -102,12 +102,15 @@ def test_antipad_trend_vs_openems():
         assert np.all(np.sum(np.abs(s) ** 2, axis=1) < 1 + 2e-3)  # passive
     assert np.all(np.abs(S[0.4][:, 0, 0]) > np.abs(S[0.7][:, 0, 0]))
     assert np.all(np.abs(S[0.7][:, 0, 0]) > np.abs(S[1.2][:, 0, 0]))
-    for ap, lo, hi in ((0.4, 0.7, 1.2), (1.2, 1.0, 2.0)):
+    for ap, lo, hi in ((0.4, 0.7, 1.2), (1.2, 0.7, 1.3)):
         dm = np.angle(S[ap][:, 1, 0] / S[0.7][:, 1, 0])
         do = np.angle(ref[ap][1] / ref[0.7][1])
         assert np.all(np.sign(dm) == np.sign(do))
         assert np.all((np.abs(dm) > lo * np.abs(do)) & (np.abs(dm) < hi * np.abs(do)))
     np.testing.assert_allclose(np.abs(S[0.4][:, 0, 0]), np.abs(ref[0.4][0]), atol=0.07)
-    # absolute, 0.7 mm: |S21| and phase close to openEMS
+    # absolute: the 1.2 mm hole is a good match, S21 phase within 2 deg (4.5 deg before decision 58)
+    np.testing.assert_allclose(np.abs(S[1.2][:, 0, 0]), np.abs(ref[1.2][0]), atol=0.06)
+    assert np.all(np.abs(np.angle(S[1.2][:, 1, 0] / ref[1.2][1], deg=True)) < 2)
+    # 0.7 mm: |S21| and phase close to openEMS
     np.testing.assert_allclose(np.abs(S[0.7][:, 1, 0]), np.abs(ref[0.7][1]), atol=0.025)
-    assert np.all(np.abs(np.angle(S[0.7][:, 1, 0] / ref[0.7][1], deg=True)) < 4)
+    assert np.all(np.abs(np.angle(S[0.7][:, 1, 0] / ref[0.7][1], deg=True)) < 1.5)
