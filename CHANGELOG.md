@@ -2,8 +2,16 @@
 
 ## Unreleased
 
+- **Results change: the voltage of gap ports, lumped parts and S-parameter blocks is spread over the gap by default** (decision 55), like the lumped port of
+  a 3-D solver, instead of across a cut in the middle of the bridge (which adds capacitance). Against Palace, 5-30 GHz: 200 ohm in a 0.5 mm gap, rms S11 error
+  0.10 -> 0.03 (linear); line end gaps of 0.1-0.5 mm 0.07-0.11 -> 0.04. A 0.1 mm gap on 0.127 mm laminate is about equal. The old result: `source="delta"` in
+  `add_gap_port`, `add_lumped` and `add_sparams` (new there). Where no stretch of the bridge is free of other copper the cut is still used, with a warning.
+- **Fixed: `add_gap_port(source="sheet")` with a bridge wider than its pads** gave wrong results (a 50 ohm part looked almost like a short: S21 0.996
+  instead of 0.667 at 1 GHz). Only the stretch between the pads takes part now. Bridges as wide as their pads or narrower are unchanged.
+- Board projects (`mom25d.rfpcb`): results now record the source of their gap ports; reference lines and sections solved with different ones are refused
+  when de-embedding. After updating, delete the older `.npz` files of a project and rerun them together.
 - **New: gap ports with the voltage spread over the gap** `add_gap_port(..., source="sheet")` (decision 54), like the lumped port of a 3-D solver. The delta
-  gap (still the default) adds about 20 fF per port on a 0.5 x 0.2 mm bridge. Two GCPW lines, 5-30 GHz: rms difference of S11 and S21 to openEMS and Palace
+  gap (the default then, see above) adds about 20 fF per port on a 0.5 x 0.2 mm bridge. Two GCPW lines, 5-30 GHz: rms difference of S11 and S21 to openEMS and Palace
   0.12-0.15 -> 0.05-0.07 (linear; the two differ by 0.03-0.05 from each other). Coupling between the lines changes little.
 - **Results change: full-wave vias are now the default** (decision 53), each barrel as 4 filaments, in every solver. Coupling between lines through stitched
   ground came out 15-30 dB too high before; now within about 2 dB of openEMS and Palace. Plain lines hardly change (eps_eff 0.2-0.4 % on a fenced GCPW).

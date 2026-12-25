@@ -293,8 +293,10 @@ res = sol.sweep(freqs, values={"C1": "C 2.2p"})                           # try 
 ```
 
 - A component sits on a short copper bridge from pad point `a` to `b`,
-  meshed as a structured strip with a delta gap (an internal port) in its
-  middle. Values: `R`, `L`, `C`, `series`, `parallel`, text (`'R 10 + L
+  with its voltage spread evenly over the open stretch between the pads (an
+  internal port, like the lumped port of a 3-D solver); `source="delta"` puts
+  it across a cut in the middle of the bridge instead, as before 2026-12-25
+  (more capacitance). Values: `R`, `L`, `C`, `series`, `parallel`, text (`'R 10 + L
   0.5n'`, `'C 1p || R 1k'`), a number (ohm), a callable f → Z, or `None`
   (open gap, e.g. a port of a multi-port `Touchstone` component).
 - A load Z across a gap adds Z l lᵀ to the MoM matrix. The solver solves

@@ -14,11 +14,13 @@ through a cut simply the sum of the RWG coefficients (times edge lengths) of
 the edges lying on it, which is what port de-embedding uses.
 """
 
+import warnings
 from dataclasses import dataclass, field
 
 import numpy as np
 
 _DIRS = {"+x": (1, 0), "-x": (-1, 0), "+y": (0, 1), "-y": (0, -1)}
+SOURCES = ("auto", "sheet", "delta")  # how a lumped component or gap port drives its bridge (Layout.add_lumped)
 FRILL_RINGS = 4  # radial potential basis functions per antipad (antipad.py)
 
 
@@ -351,14 +353,22 @@ class Layout:
         self._touch()
         return self
 
-    def add_lumped(self, name, a, b, width, value=None, layer="top"):
+    def add_lumped(self, name, a, b, width, value=None, layer="top", source="auto"):
         """Lumped component (internal port) from pad point a to pad point b
-        (x, y) [m]: a copper bridge of `width` with a delta gap in its middle,
-        loaded with `value` (lumped.R / L / C / series / parallel, a number in
+        (x, y) [m]: a copper bridge of `width`, loaded with `value` (lumped.R / L / C / series / parallel, a number in
         ohm, a callable f -> Z, a string like 'C 1p' or 'R 10 + L 0.5n';
         None = open gap, e.g. a port of a multi-port component). The
-        voltage is taken a -> b. Returns the bridge's Port geometry."""
+        voltage is taken a -> b. Returns the bridge's Port geometry.
+        source: "sheet" spreads the voltage evenly over the open part of the
+        bridge (between the pads), like the lumped port of a 3-D solver;
+        "delta" puts it across a cut in the middle of the bridge, whose
+        halves then add capacitance (the only way before decision 55);
+        "auto" (default) is "sheet", or "delta" with a warning where no
+        stretch of the bridge is free of other copper over its full width."""
         from .lumped import as_value, parse
+
+        if source not in SOURCES:
+            raise ValueError(f"source must be one of {SOURCES}")
 
         a, b = np.asarray(a, float), np.asarray(b, float)
         d = b - a
@@ -370,7 +380,7 @@ class Layout:
         g = Port(name, tuple(a), d, width, length, gap_from_end=0.5 * length, layer=layer)
         g.value = None if value is None else (parse(value) if isinstance(value, str) else as_value(value))
         self.lumped.append(g)
-        g.source = "delta"
+        g.source = source
         g.shape = ("rects", len(self.rects)) if g.aligned else ("polys", len(self.polys))  # the bridge's own copper
         if g.aligned:
             self.add_rect(*g.rect(), layer=layer)
@@ -380,13 +390,14 @@ class Layout:
             self.add_polygon(Polygon(g.corners()), layer=layer)
         return g
 
-    def add_sparams(self, name, model, ports, width, layer="top", ground_pad=None, via_drill=0.3e-3):
+    def add_sparams(self, name, model, ports, width, layer="top", ground_pad=None, via_drill=0.3e-3, source="auto"):
         """S-parameter block (Touchstone file path or lumped.Touchstone) in the
         layout: port k of the model is a gap from ports[k] = (signal point,
         reference point) [m], i.e. its voltage is signal minus reference.
         The reference points must be grounded copper -- or pass ground_pad
         (pad size [m]) to add a square pad with a via to the ground plane at
-        each distinct reference point. Gaps are named '<name>.<k+1>'."""
+        each distinct reference point. Gaps are named '<name>.<k+1>'.
+        source: as in add_lumped."""
         from .lumped import Touchstone
 
         if isinstance(model, str):
@@ -396,7 +407,7 @@ class Layout:
         gaps = []
         refs = []
         for k, (sig, ref) in enumerate(ports):
-            gaps.append(self.add_lumped(f"{name}.{k + 1}", sig, ref, width, None, layer).name)
+            gaps.append(self.add_lumped(f"{name}.{k + 1}", sig, ref, width, None, layer, source).name)
             if ground_pad and not any(np.allclose(ref, r) for r in refs):
                 refs.append(ref)
                 x, y = ref
@@ -406,18 +417,12 @@ class Layout:
         self.add_component(model, gaps)
         return gaps
 
-    def add_gap_port(self, name, a, b, width, layer="top", z_ref=50.0, source="delta"):
+    def add_gap_port(self, name, a, b, width, layer="top", z_ref=50.0, source="auto"):
         """Internal port (an S-parameter port of the solution, reference
-        impedance z_ref [ohm]) across a delta gap: a copper bridge from pad
-        point a to pad point b (x, y) [m] like add_lumped, voltage a -> b.
-        E.g. a device pin (a) to its ground pad (b).
-        source: "delta" (a gap across the middle of the bridge; the halves of
-        the bridge add capacitance) or "sheet" (the voltage spread evenly over
-        the open part of the bridge, like the lumped port of a 3-D solver)."""
-        if source not in ("delta", "sheet"):
-            raise ValueError("source must be 'delta' or 'sheet'")
-        g = self.add_lumped(name, a, b, width, None, layer)
-        g.source = source
+        impedance z_ref [ohm]) on a copper bridge from pad point a to pad
+        point b (x, y) [m] like add_lumped (also for `source`), voltage
+        a -> b. E.g. a device pin (a) to its ground pad (b)."""
+        g = self.add_lumped(name, a, b, width, None, layer, source)
         self.internal_ports.append(dict(kind="gap", name=name, z_ref=float(z_ref)))
         return g
 
@@ -1215,41 +1220,53 @@ class Mesh:
         return out
 
     def lumped_vectors(self):
-        """(N_unknowns x n_lumped) signed edge lengths l of each internal
-        port's gap cut (delta-gap excitation; port current = l . x); for a
-        port with source="sheet" see _sheet_vector."""
+        """(N_unknowns x n_lumped) port vectors of the internal ports (port
+        current a -> b = vector . x): the spread source of _sheet_vector, or
+        the signed edge lengths of the gap cut for source="delta"."""
         lps = list(getattr(self.layout, "lumped", []))
         Lm = np.zeros((self.n_unknowns, len(lps)))
+        copper = {}
         for k, p in enumerate(lps):
-            if getattr(p, "source", "delta") == "sheet":
-                Lm[:, k] = self._sheet_vector(p)
-                continue
+            source = getattr(p, "source", "delta")
+            if source != "delta":
+                if p.layer not in copper:
+                    copper[p.layer] = self._port_copper(p.layer)
+                gap = _open_gap(p, copper[p.layer])
+                if gap is not None:
+                    Lm[:, k] = self._sheet_vector(p, gap)
+                    continue
+                if source == "sheet":
+                    raise ValueError(f"lumped {p.name}: no stretch of its bridge is free of other copper over the full width")
+                warnings.warn(f"lumped {p.name}: no stretch of its bridge is free of other copper over the full width, "
+                              "so the voltage is not spread but put across a cut in the middle (source='delta')")
             idx, sgn = self.cut_edges(p, p.s_gap)
             if idx.size == 0:
                 raise ValueError(f"lumped {p.name}: no mesh edges on its gap")
             Lm[idx, k] = -sgn * self.edge_len[idx]  # current a -> b
         return Lm
 
-    def _sheet_vector(self, port):
-        """Port voltage spread as a uniform field over the open part R of the
-        bridge (the bridge without the copper it overlaps), along a -> b:
-        int_R f . u dS / L with L = area(R) / width. For a current that is
-        uniform along the bridge this is the current through it, as for the
-        delta gap."""
+    def _port_copper(self, layer):
+        """Copper of a layer without the bridges of the lumped components (list of shapely geometries)."""
         import shapely
         from shapely.geometry import box
 
-        lay, bridges = self.layout, [q.shape for q in self.layout.lumped]
-        copper = [box(*r) for i, (r, n) in enumerate(zip(lay.rects, lay.rect_layers))
-                  if n == port.layer and ("rects", i) not in bridges]
-        copper += [g for i, (g, n) in enumerate(zip(lay.polys, lay.poly_layers))
-                   if n == port.layer and ("polys", i) not in bridges]
-        copper += [shapely.Point(v.xy).buffer(v.pad / 2, quad_segs=8) for v in lay.all_vias() if port.layer in v.pad_layers()]
-        copper += [shapely.Polygon(q.corners()) for q in lay.ports if q.layer == port.layer]
-        copper += [g for (g, _), p in zip(lay.resolved_pours(), lay.pours) if p.layer == port.layer]
-        R = shapely.Polygon(port.corners()).difference(shapely.union_all(copper))
-        if R.area < 1e-3 * port.width ** 2:
-            raise ValueError(f"gap port {port.name}: no open gap between its two ends")
+        lay, bridges = self.layout, {getattr(q, "shape", None) for q in self.layout.lumped}
+        out = [box(*r) for i, (r, n) in enumerate(zip(lay.rects, lay.rect_layers))
+               if n == layer and ("rects", i) not in bridges]
+        out += [g for i, (g, n) in enumerate(zip(lay.polys, lay.poly_layers)) if n == layer and ("polys", i) not in bridges]
+        out += [shapely.Point(v.xy).buffer(v.pad / 2, quad_segs=8) for v in lay.all_vias() if layer in v.pad_layers()]
+        for q in lay.ports:
+            if q.layer == layer:
+                out += [shapely.Polygon(c) for c in [q.corners(), *q.ground_strips()]]
+        return out + [g for (g, _), p in zip(lay.resolved_pours(), lay.pours) if p.layer == layer]
+
+    def _sheet_vector(self, port, R):
+        """Port voltage spread as a uniform field over the open part R of the
+        bridge (_open_gap), along a -> b: int_R f . u dS / L with
+        L = area(R) / width. For a current that is uniform along the bridge
+        this is the current through it, as for the delta gap."""
+        import shapely
+
         li = self.layer_names.index(port.layer)
         lo, hi = np.array(R.bounds[:2]), np.array(R.bounds[2:])
         near = np.nonzero(((self.tri_layer == li) | (self.tri_layer == self.twin_layer[li]))
@@ -1259,7 +1276,7 @@ class Mesh:
         near, part, A = near[A > 0], part[A > 0], A[A > 0]
         sheets = 2 if self.twin_layer[li] >= 0 else 1  # thick metal: the current of both sheets
         if abs(A.sum() / (sheets * R.area) - 1) > 0.02:
-            raise ValueError(f"gap port {port.name}: the mesh covers {A.sum() / (sheets * R.area):.0%} of its gap")
+            raise ValueError(f"lumped {port.name}: the mesh covers {A.sum() / (sheets * R.area):.0%} of its gap")
         c = np.stack([shapely.get_x(shapely.centroid(part)), shapely.get_y(shapely.centroid(part))], 1)
         b = self.tri_basis[near]
         f = self.tri_sign[near] * self.edge_len[np.maximum(b, 0)] / (2 * self.area[near, None]) \
@@ -1296,6 +1313,32 @@ class Mesh:
         ax.set_xlabel("x [mm]")
         ax.set_ylabel("y [mm]")
         return pc
+
+
+def _open_gap(port, copper):
+    """Stretch of a lumped component's bridge without other copper over its
+    whole width (the longest one, Polygon), None if there is none. All the
+    current passes through it, also with pads narrower than the bridge; bare
+    bridge beside a pad must not take part (it would drive a current round
+    the pad: a 50 ohm part then looked like a short)."""
+    import shapely
+
+    bridge = shapely.Polygon(port.corners())
+    spans, best, end = [], (0.0, 0.0), 0.0
+    for g in copper:
+        if g.intersects(bridge):
+            q = g.intersection(bridge)
+            for q in getattr(q, "geoms", [q]):
+                if q.area > 1e-6 * bridge.area:
+                    s = port.local(shapely.get_coordinates(q))[0]
+                    spans.append((s.min(), s.max()))
+    for lo, hi in sorted(spans) + [(port.length, port.length)]:
+        best = max(best, (end, lo), key=lambda e: e[1] - e[0])
+        end = max(end, hi)
+    if best[1] - best[0] < 1e-2 * port.width:
+        return None
+    w = port.width / 2
+    return shapely.Polygon(port.point([best[0], best[1], best[1], best[0]], [-w, -w, w, w]))
 
 
 def _point_in_tris(nodes, tris, p):

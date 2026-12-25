@@ -185,3 +185,63 @@ def test_sheet_port_adds_less_capacitance():
         assert np.allclose(S[src], np.swapaxes(S[src], 1, 2), atol=1e-6)
         assert np.all((np.abs(S[src]) ** 2).sum(1) < 1.0 + 1e-3)
     assert not np.allclose(S["delta"], S["sheet"], atol=1e-3)
+
+
+def _narrow_pads(source, value=R(50), G=0.5 * mm, inside=0.25 * mm, **kw):
+    """50 ohm line with a part on 0.2 mm wide pads and a 0.5 mm wide bridge."""
+    lay = Layout()
+    for sx, name in ((-1, "P1"), (1, "P2")):
+        for x0, x1, w in ((G / 2, G / 2 + 0.6 * mm, 0.2 * mm), (G / 2 + 0.6 * mm, 5 * mm, W)):
+            lay.add_rect(min(sx * x0, sx * x1), -w / 2, max(sx * x0, sx * x1), w / 2)
+        lay.add_port(name, (sx * 5 * mm, 0), "-x" if sx < 0 else "+x", W, 10 * mm)
+    lay.add_lumped("Z", (-G / 2 - inside, 0), (G / 2 + inside, 0), 0.5 * mm, value, source=source)
+    return lay
+
+
+@pytest.mark.parametrize("source", ["auto", "delta"])
+def test_bridge_wider_than_its_pads(source):
+    """Only the stretch between the pads carries the voltage: at 1 GHz a 50 ohm part gives the circuit value (with the
+    bare bridge beside the pads taking part S21 was 0.996 instead of 0.667)."""
+    r = Solver(_narrow_pads(source).mesh(0.3 * mm, 0.05 * mm, kind="tri"), Substrate(ER, H), verbose=False).sweep([1 * GHz], interp=None)
+    z0 = r.z0_line[0, 0].real
+    assert abs(r.S[0, 1, 0]) == pytest.approx(2 * z0 / (2 * z0 + 50), abs=2e-3)
+
+
+def test_source_default_and_no_open_gap(tmp_path):
+    """The default spreads the voltage for gap ports, parts and S-parameter blocks; on copper without a gap it falls
+    back to the cut with a warning, and an explicit "sheet" is refused."""
+    s1p = tmp_path / "r50.s1p"
+    s1p.write_text("# GHz S RI R 25\n0.1 0.333333333333 0\n40 0.333333333333 0\n")  # 50 ohm
+    a, b = (-G / 2, 0), (G / 2, 0)
+    vec, S = {}, {}
+    for kind in ("sheet", "delta", "lumped", "block", "port"):
+        lay = Layout()
+        lay.add_rect(-3 * mm, -W / 2, -G / 2, W / 2)
+        lay.add_rect(G / 2, -W / 2, 3 * mm, W / 2)
+        lay.add_port("P1", (-3 * mm, 0), "-x", W, 6 * mm)
+        lay.add_port("P2", (3 * mm, 0), "+x", W, 6 * mm)
+        if kind == "block":
+            lay.add_sparams("U", str(s1p), [(a, b)], W)
+        elif kind == "port":
+            lay.add_gap_port("U", a, b, W)
+        else:
+            lay.add_lumped("U", a, b, W, R(50), **({} if kind == "lumped" else {"source": kind}))
+        m = lay.mesh(0.4 * mm, 0.05 * mm)
+        vec[kind] = m.lumped_vectors()
+        if kind != "port":
+            S[kind] = Solver(m, Substrate(ER, H), verbose=False).sweep([15 * GHz], interp=None).S
+    for kind in ("lumped", "block", "port"):
+        assert np.allclose(vec[kind], vec["sheet"], atol=1e-15)
+    assert np.allclose(S["block"], S["lumped"], atol=1e-8) and not np.allclose(S["lumped"], S["delta"], atol=1e-3)
+
+    def joined(source):
+        lay = Layout()
+        lay.add_rect(-3 * mm, -W / 2, 3 * mm, W / 2)
+        lay.add_lumped("U", a, b, W, R(50), source=source)
+        return lay.mesh(0.4 * mm, 0.05 * mm)
+
+    with pytest.warns(UserWarning, match="not spread"):
+        v = joined("auto").lumped_vectors()
+    assert np.allclose(v, joined("delta").lumped_vectors())
+    with pytest.raises(ValueError, match="free of other copper"):
+        joined("sheet").lumped_vectors()

@@ -971,13 +971,23 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     - Preconditioner (H-matrix): the cut of the via fields now also at the pads, else loops through vias keep a charge. 4 filaments, 0.5 GHz: 33 -> 8
       iterations, 0.1 GHz 210 -> 80 (FFT 8).
 
-54. **Gap ports with a spread source** (2026-12-24, `add_gap_port(source="sheet")`, `Mesh._sheet_vector`; opt-in). Port vector int_R f . u dS / L over the
+54. **Gap ports with a spread source** (2026-12-24, `add_gap_port(source="sheet")`, `Mesh._sheet_vector`; opt-in then, default since decision 55). Port vector int_R f . u dS / L over the
     open part R of the bridge (bridge minus the other copper of the layer) instead of the edge lengths of the gap cut; same for a uniform current. Nothing
     else in the solver changes, so it works with every method and with S-parameter networks at the ports.
     - Reason: two GCPW lines with gap ports, S11 at 20 GHz -19.9 dB (4 mm long) against openEMS -11.9 and Palace -13.3. The line itself was right
       (eps_eff from two lengths within 0.3 % of Palace); taking 20 fF off each port closed most of the difference. With the sheet source -13.8 dB.
     - rms of |dS11, dS21| over 5-30 GHz to openEMS / Palace: 4 mm lines 0.126 / 0.121 -> 0.058 / 0.068, 8 mm lines 0.150 / 0.135 -> 0.052 / 0.048 (linear).
       Halving the edge cells changes it by less than 0.01.
+
+55. **The spread source is the default** (2026-12-25, `source="auto"` of `add_gap_port`, `add_lumped`, `add_sparams`; `mesh._open_gap`). "auto" is "sheet",
+    or "delta" with a warning where no stretch of the bridge is free of other copper over its whole width; "delta" gives the old results.
+    - One GCPW line against Palace, rms |dS11| / |dS21| over 5-30 GHz (linear), delta -> sheet: end gap 0.1 mm 0.070 / 0.073 -> 0.035 / 0.025; 0.2 mm 0.086 /
+      0.081 -> 0.041 / 0.033; 0.5 mm (5-25 GHz) 0.11 / 0.11 -> 0.038 / 0.037; 0.127 mm laminate, edge cell 0.02 mm: 0.1 mm 0.056 / 0.022 -> 0.051 / 0.032, 0.5 mm
+      0.098 / 0.059 -> 0.062 / 0.055. Resistor in the line: 50 ohm, 0.2 mm 0.037 / 0.047 -> 0.033 / 0.030; 50 ohm, 0.5 mm 0.044 / 0.061 -> 0.031 / 0.038;
+      200 ohm, 0.5 mm 0.101 / 0.122 -> 0.029 / 0.038 (a finer mesh does not help the delta gap: 0.118 / 0.132).
+    - The driven region must be a full-width stretch of the bridge without other copper. Decision 54 took bridge minus copper: with a bridge wider than its
+      pads the bare copper beside a pad was driven too, a voltage round a closed loop (50 ohm: S21 0.996 instead of 0.667 at 1 GHz).
+    - `rfpcb` stores the source with every result and refuses error boxes from another one.
 
 ## Validation baseline (keep these numbers when changing things)
 

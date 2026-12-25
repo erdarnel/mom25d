@@ -3,6 +3,7 @@ line, a GCPW feed at the output. Exercises config -> DXF -> sections -> layouts 
 de-embedding algebra.   pytest -q Engine/tests/test_rfpcb.py"""
 import json
 import math
+import warnings
 
 import ezdxf
 import numpy as np
@@ -94,6 +95,9 @@ def test_layouts(board):
     for s in board.sections():
         lay, mesh = pl.build(s)
         assert mesh.n_unknowns > 200
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")  # every bridge has an open slot: the voltage is spread (decision 55)
+            assert np.all(np.abs(mesh.lumped_vectors()).max(0) > 0)
     c = board.complete()
     lay, mesh = pl.build(c, band=2.0)
     names = sorted(q.name for q in lay.lumped)
@@ -156,3 +160,21 @@ def test_plane_references(board):
     sec_job = next(j for j in jobs if j[0].startswith("sec_"))
     sec_job[1]()
     assert pr.pl.void_override is None
+
+
+@pytest.mark.skipif(not available(), reason="mom25d not importable")
+def test_results_of_different_gap_sources_do_not_mix(board, tmp_path):
+    """Error boxes from reference lines solved before the gap ports' default changed are refused for newer sections."""
+    from mom25d.rfpcb import models as MO
+    pr = MO.Project(board.cfg)
+    pr.out, key = tmp_path, ("pad", W, G, 0.0)
+    Ls = pr.cfg["ref_lengths"]
+    gam, z0 = 5 + 900j, 48.0
+    np.savez(tmp_path / f"ref_feed_w{W:.3f}_g{G:.3f}.npz", gamma=[[gam]], zline=[[z0]])
+    for tag, kw in (("old", {}), ("new", {"gap_source": MO.GAP_SOURCE})):
+        for L in Ls:
+            np.savez(tmp_path / f"ref_{pr.tag(key)}_L{L}.npz", S=[DE.a2s(DE.tline(z0, gam, L))], z0=np.full((1, 2), 50.0), **kw)
+        good, bad = ("delta", MO.GAP_SOURCE) if tag == "old" else (MO.GAP_SOURCE, "delta")
+        assert pr.box_for(key, good)[1] < 1e-6
+        with pytest.raises(ValueError, match="delete the older"):
+            pr.box_for(key, bad)

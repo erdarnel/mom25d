@@ -21,6 +21,14 @@ def r3(v):
     return round(v, 3)
 
 
+GAP_SOURCE = "auto"  # source of the gap ports (Layout.add_gap_port), kept with every result: error boxes hold for one source only
+
+
+def gap_source(d):
+    """Gap-port source of a stored result (.npz); files without it are from before decision 55."""
+    return str(d["gap_source"]) if "gap_source" in d.files else "delta"
+
+
 class Project:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -168,7 +176,7 @@ class Project:
         r = m.Solver(mesh, self.b.stack.mom(lossless, self.pl.plane), method=method, verbose=False).sweep(
             self.F if freqs is None else freqs, keep_currents=keep, interp=None)
         extra = dict(x=np.asarray(r.currents), waves=np.asarray(r.waves)) if keep else {}
-        np.savez(p, f=r.freqs, S=r.S, z0=r.z0, gamma=r.gamma, zline=r.z0_line, ports=np.array(r.port_names),
+        np.savez(p, f=r.freqs, S=r.S, z0=r.z0, gamma=r.gamma, zline=r.z0_line, ports=np.array(r.port_names), gap_source=GAP_SOURCE,
                  N=mesh.n_unknowns, seconds=time.time() - t0, **extra)
         print(f"PROGRESS-ITEM {name} {time.time() - t0:.0f} s", flush=True)
         return p
@@ -194,20 +202,25 @@ class Project:
             t1 = time.time()
             r = sol.sweep(np.array([f]), keep_currents=keep, interp=None)
             extra = dict(x=np.asarray(r.currents[0]), waves=np.asarray(r.waves[0])) if keep else {}
-            np.savez(p, f=r.freqs, S=r.S, z0=r.z0, ports=np.array(r.port_names), N=mesh.n_unknowns,
+            np.savez(p, f=r.freqs, S=r.S, z0=r.z0, ports=np.array(r.port_names), N=mesh.n_unknowns, gap_source=GAP_SOURCE,
                      seconds=time.time() - t1, **extra)
             print(f"{f / 1e9:.2f} GHz: {time.time() - t1:.0f} s", flush=True)
             print(f"PROGRESS {i}/{len(freqs)}", flush=True)
 
     # ---------------------------------------------------------------- post
-    def box_for(self, key):
-        """Error boxes of a port type on the run grid (from its references), max fit residual, median line Z0."""
+    def box_for(self, key, source=GAP_SOURCE):
+        """Error boxes of a port type on the run grid (from its references), max fit residual, median line Z0. source:
+        gap-port source of the result to de-embed; the references must have been solved with the same one."""
         w, g = key[1], key[2]
         fd = np.load(self.out / f"ref_feed_w{w:.3f}_g{g:.3f}.npz")
         gam, zl = fd["gamma"][:, 0], np.real(fd["zline"][:, 0])
         Ms = {}
         for L in self.cfg["ref_lengths"]:
-            d = np.load(self.out / f"ref_{self.tag(key)}_L{L}.npz")
+            p = self.out / f"ref_{self.tag(key)}_L{L}.npz"
+            d = np.load(p)
+            if gap_source(d) != source:
+                raise ValueError(f"{p.name} was solved with gap ports of source={gap_source(d)!r}, the result to de-embed with "
+                                 f"{source!r} (the default changed, decision 55): delete the older .npz files and rerun them")
             Ms[L] = DE.s2a(DE.renorm(d["S"], d["z0"]))
         Xs, r = DE.box_from_refs(Ms, gam, zl)
         return Xs, r, float(np.median(zl))
@@ -219,7 +232,7 @@ class Project:
         order = [p[0] for p in sec["ports"]]
         S = DE.renorm(d["S"], d["z0"])[:, [nm.index(q) for q in order]][:, :, [nm.index(q) for q in order]]
         keys = [self.port_key(sec, i) for i in range(len(order))]
-        boxes = {k: self.box_for(k) for k in set(keys) if k}
+        boxes = {k: self.box_for(k, gap_source(d)) for k in set(keys) if k}
         fi = [int(np.argmin(abs(self.F - f))) for f in d["f"]]
         I2 = np.eye(2, dtype=complex)
         return d["f"], np.array([DE.deembed_nport(S[i], [boxes[k][0][fi[i]] if k else I2 for k in keys])
