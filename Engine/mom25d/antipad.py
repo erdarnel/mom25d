@@ -43,6 +43,7 @@ import numpy as np
 from scipy.interpolate import CubicSpline
 from scipy.special import hankel2, ive, j0, j1, jv, kv, kve, struve
 
+from .backref import BackRef
 from .constants import C0, EPS0, MU0
 from .greens import _csqrt_re_pos, _gauss_panels
 from .integrals import TRI7_BARY, TRI7_W, quad_points
@@ -200,6 +201,8 @@ def _section_side(stack, plane, side):
 
 class FrillModel:
     """Frill (antipad) blocks of the impedance matrix."""
+
+    solver = BackRef()
 
     def __init__(self, solver):
         self.solver = solver

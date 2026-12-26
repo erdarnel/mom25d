@@ -13,11 +13,13 @@ from math import factorial
 
 import numpy as np
 
+from .backref import BackRef
 from .constants import C0
 from .freqinterp import _available_memory
 
 
 class NearInterp:
+    op = BackRef()
     TOL = 1e-4  # largest error of 4 pi r g(r), g = gA or gV (0: always fill). |dS| comes out about as large or less
     START = 0.02  # fills at the start of a sweep: as many as bring 2 (x/2)^n / n!, x = k reach over half the band, below this
     MAX_NODES = 8  # nearest fills used for one frequency

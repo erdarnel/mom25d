@@ -1063,6 +1063,11 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     - N 18 130, 20-25 GHz, 11 frequencies, set-up included: 23.0 -> 18.5 s per frequency, 5.0 -> 5.3 GB; an interpolated frequency on its own 13.6 s.
     - Not for the H-matrix: its near matrix holds both parts together. Vias, grid kernels and the grid correction of the near pairs are still computed at every frequency (1.6 / 1.0 / 1.8 s of 13.6 s).
 
+63. **A solved model is freed with its Solver** (2026-12-26; `backref.py`, `test_memory.py`). Solver -> operator / antipad / aperture model -> Solver was a cycle, kept until Python's garbage collection
+    happened to run (it counts objects, not bytes). The parts now hold their Solver by `BackRef` (a weak reference). A part used on its own needs its Solver kept: else ReferenceError with that text.
+    - Recursive inner functions are cycles too: they must not refer to `self` (`PFFTOperator._root`, `_split`).
+    - Five FFT models of N 7 000 in one script: peak 2.87 -> 1.42 GB; in use after each 1.2-2.5 -> 0.67 GB.
+
 ## Validation baseline (keep these numbers when changing things)
 
 - εr=1 slab vs images: < 1e-6 (relative to 1/4πR), 1–30 GHz.

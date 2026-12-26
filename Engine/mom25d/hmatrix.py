@@ -36,6 +36,7 @@ import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
 from . import _fast
+from .backref import BackRef
 from .constants import EPS0, MU0
 from .integrals import TRI3_BARY, TRI3_W, TRI7_W, potential_integrals, quad_points
 
@@ -158,6 +159,7 @@ class HOperator:
     """Compressed MoM operator for a Solver's mesh (same unknown order as
     the dense Z: RWG, via segments, antipad rings)."""
 
+    solver = BackRef()
     SMALL = 64  # far blocks with a side <= SMALL are stored dense (ACA would not pay)
     CEN = 10.0  # centroid rule for far blocks this many triangle sizes apart (dense far tier)
     ACCEPT = 1.0  # a stalled GMRES solve is accepted at residual <= ACCEPT * tol

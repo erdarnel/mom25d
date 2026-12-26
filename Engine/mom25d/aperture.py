@@ -67,6 +67,7 @@ from scipy.interpolate import CubicSpline
 from scipy.spatial import cKDTree
 from scipy.special import hankel2, j0, jv
 
+from .backref import BackRef
 from .constants import C0, EPS0, MU0
 from .greens import _csqrt_re_pos, _gauss_panels
 from .integrals import TRI3_BARY, TRI3_W, TRI7_BARY, TRI7_W, quad_points
@@ -369,6 +370,7 @@ class ApertureModel:
     """Aperture unknowns of a solver: the B (N_main x n_ap) and Y (n_ap x
     n_ap) blocks at each frequency (see the module docstring)."""
 
+    solver = BackRef()
     NEAR_DZ = 5.0  # pairs closer than NEAR_DZ * dz (+ 1.5 sizes) use the fine rules
     FINE_LEVEL = 2  # at most 4^FINE_LEVEL sub-triangles per triangle in the fine rules
     CHUNK = 16  # test triangles per near-field chunk

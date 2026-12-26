@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Solved models are freed at once** (decision 63): scripts that solve several models one after the other (H-matrix, FFT, antipads, plane openings) no longer hold the finished ones. Five FFT models of
+  N 7 000: peak 2.87 -> 1.42 GB. Code that uses a part on its own must keep the Solver: `Solver(...).apertures().blocks(f)` in one line now raises ReferenceError.
 - **FFT solver: near couplings interpolated over frequency** (decision 62) in sweeps of 8 or more frequencies and in adaptive sweeps, checked at every frequency; S changes by less than 1e-4.
   N 18 130, 20-25 GHz, 11 frequencies, set-up included: 23.0 -> 18.5 s per frequency, 5.0 -> 5.3 GB; an interpolated frequency on its own 13.6 s. `NearInterp.TOL = 0` (`mom25d.nearinterp`) turns it off.
 - **H-matrix and FFT solvers: faster sweeps** (decision 61). The preconditioner is kept between neighbouring frequencies while that saves time (`HOperator.REUSE = 1` turns it off); S changes by

@@ -85,7 +85,8 @@ def test_against_meshed_openings(monkeypatch):
     am = holes.mesh(0.07 * mm, 0.035 * mm, kind="tri")
     m2 = lay.mesh(0.25 * mm, kind="tri")
     m2.set_apertures([dict(planes=("P1", "P1"), mesh=am)])
-    B, Y = Solver(m2, st, verbose=False, z0=50.0).apertures().blocks(f)
+    s2 = Solver(m2, st, verbose=False, z0=50.0)  # kept: its aperture model does not keep it (decision 63)
+    B, Y = s2.apertures().blocks(f)
     nb = am.n_basis
     p0, p1 = am.nodes[am.edge_nodes[:nb, 0]], am.nodes[am.edge_nodes[:nb, 1]]
     t = p1 - p0

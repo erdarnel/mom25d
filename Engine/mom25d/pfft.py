@@ -246,11 +246,13 @@ class PFFTOperator(HOperator):
 
     def _root(self, pos, leaf, nodes):
         """One tree per size class, so that a large triangle does not make a cluster of small ones near to everything."""
+        reach, rnear = self.reach, self.rnear  # a recursive function must not refer to self: it would keep the operator (decision 63)
+
         def tree(idx):
-            c = _Cluster(idx, pos, self.reach)
+            c = _Cluster(idx, pos, reach)
             c.id = len(nodes)
             nodes.append(c)
-            if idx.size > leaf or (idx.size > 1 and c.diam > self.rnear + 2 * c.smax):
+            if idx.size > leaf or (idx.size > 1 and c.diam > rnear + 2 * c.smax):
                 order = idx[np.argsort(pos[idx, int(np.argmax(c.hi - c.lo))], kind="stable")]
                 c.children = [tree(order[:idx.size // 2]), tree(order[idx.size // 2:])]
             return c
@@ -266,8 +268,10 @@ class PFFTOperator(HOperator):
 
     def _split(self, root, eta, far, near):
         """All leaf pairs that may hold a near triangle pair are near; nothing goes to low-rank blocks."""
+        rnear = self.rnear
+
         def walk(a, b):
-            if _dist(a, b) > self.rnear + a.smax + b.smax:
+            if _dist(a, b) > rnear + a.smax + b.smax:
                 return
             if not a.children and not b.children:
                 near.append((a, b))
