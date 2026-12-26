@@ -28,6 +28,20 @@ def test_box_table_equals_image_sum():
                 assert abs(B.table(i, j)(X, Y)[n] - ref) < 2e-6 * abs(k(np.array([0.5 * mm]))[0])
 
 
+def test_box_table_component_equals_full_table():
+    """The compiled single component used for the port voltage is the numpy table, signs and shapes included."""
+    st = Stackup([Dielectric(0.3 * mm, 3.66, 0.004), Dielectric(0.7 * mm, 1.0)], {"m1": 1}, "pec")
+    T = BoxedGreens(make_greens(20 * GHz, st, 0.03), (0, 0, 12 * mm, 9 * mm)).table(0, 0)
+    rng = np.random.default_rng(1)
+    X, Y = rng.uniform(-13, 13, (5, 1, 40)) * mm, rng.uniform(-9.8, 9.8, (5, 7, 40)) * mm
+    X[0, 0, :2] = 0.0
+    full = T(X, Y)
+    for c in range(3):
+        one = T.component(X, Y, c)
+        assert one.shape == (5, 7, 40)
+        assert np.abs(one - full[..., c]).max() < 1e-13 * np.abs(full[..., c]).max()
+
+
 def test_static_integrals_match_numpy():
     rng = np.random.default_rng(1)
     T = np.array([[0.0, 0.0], [1.0, 0.2], [0.3, 0.9]])

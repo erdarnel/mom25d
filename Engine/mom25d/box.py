@@ -112,6 +112,15 @@ class BoxTable:
                 out = out + (wx[p] * wy[q])[..., None] * self.c[np.abs(ix + p), np.abs(iy + q)]
         return out
 
+    def component(self, X, Y, comp):
+        """D[..., comp] at |X| <= 1.1 a, |Y| <= 1.1 b: compiled, and without the other components."""
+        from . import _fast
+
+        X, Y = np.broadcast_arrays(np.asarray(X, float), np.asarray(Y, float))
+        if not _fast.ENABLED:
+            return self(X, Y)[..., comp]
+        return _fast.box_component(self.c, self.h, X.ravel(), Y.ravel(), comp).reshape(X.shape)
+
 
 def _bspline(t):
     i = np.floor(t).astype(int)
@@ -221,7 +230,7 @@ class BoxedGreens:
             dx = np.abs(r[..., 0] - sx * p[..., None, 0])
             dy = np.abs(r[..., 1] - sy * p[..., None, 1])
             dx, dy = np.where(dx > self.a, 2 * self.a - dx, dx), np.where(dy > self.b, 2 * self.b - dy, dy)
-            t = tab(dx, dy)[..., 2]
+            t = tab.component(dx, dy, 2)
             if (sx, sy) != (1, 1):
                 R = np.hypot(dx, dy)
                 t = t + pr.smooth_w(R) + pr.cW / (4 * np.pi * np.sqrt(R * R + pr.dz ** 2))

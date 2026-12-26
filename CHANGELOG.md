@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Shielding box: sweeps about 4 times faster** (decision 64). The voltage at the feed ports took three quarters of every frequency. Notch filter in a 28.8 x 22.4 mm box, N 757, 1-7 GHz, 301 points
+  adaptive (10 solved): 52 -> 14 s, S the same to 1e-12.
 - **Solved models are freed at once** (decision 63): scripts that solve several models one after the other (H-matrix, FFT, antipads, plane openings) no longer hold the finished ones. Five FFT models of
   N 7 000: peak 2.87 -> 1.42 GB. Code that uses a part on its own must keep the Solver: `Solver(...).apertures().blocks(f)` in one line now raises ReferenceError.
 - **FFT solver: near couplings interpolated over frequency** (decision 62) in sweeps of 8 or more frequencies and in adaptive sweeps, checked at every frequency; S changes by less than 1e-4.

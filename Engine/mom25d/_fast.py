@@ -315,6 +315,24 @@ if ENABLED:
                 v += w * C[i, j, 1]
         return a, v
 
+    @nb.njit(parallel=True, cache=True)
+    def box_component(C, h, X, Y, comp):
+        """Component comp of the box correction table (box.BoxTable) at the points |X|, |Y| (1-D)."""
+        out = np.empty(X.size, np.complex128)
+        for n in nb.prange(X.size):
+            tx, ty = abs(X[n]) / h, abs(Y[n]) / h
+            ix, iy = int(tx), int(ty)
+            f, e = tx - ix, ty - iy
+            g, d = 1 - f, 1 - e
+            wx = (g * g * g / 6, 2 / 3 - f * f * (1 - 0.5 * f), 2 / 3 - g * g * (1 - 0.5 * g), f * f * f / 6)
+            wy = (d * d * d / 6, 2 / 3 - e * e * (1 - 0.5 * e), 2 / 3 - d * d * (1 - 0.5 * d), e * e * e / 6)
+            v = 0j
+            for p in range(4):
+                for q in range(4):
+                    v += wx[p] * wy[q] * C[abs(ix - 1 + p), abs(iy - 1 + q), comp]
+            out[n] = v
+        return out
+
     @nb.njit(cache=True)
     def _static(T, rx, ry, dz):
         """Int 1/R and Int (r' - r)/R over the CCW triangle T (3, 2) (integrals.potential_integrals)."""

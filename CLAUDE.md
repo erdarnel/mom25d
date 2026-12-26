@@ -1068,6 +1068,9 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     - Recursive inner functions are cycles too: they must not refer to `self` (`PFFTOperator._root`, `_split`).
     - Five FFT models of N 7 000 in one script: peak 2.87 -> 1.42 GB; in use after each 1.2-2.5 -> 0.67 GB.
 
+64. **Port voltage in a shielding box from one compiled table component** (2026-12-26; `BoxTable.component`, `_fast.box_component`, test `test_box_table_component_equals_full_table`). `line_voltage_kernel`
+    evaluated all three kernels of the box table with numpy and used gW only: 5.2 of 6.8 s per frequency at N 757. Now 0.3 s; the whole 301-point adaptive sweep 52 -> 14 s, S the same to 4e-13.
+
 ## Validation baseline (keep these numbers when changing things)
 
 - εr=1 slab vs images: < 1e-6 (relative to 1/4πR), 1–30 GHz.
