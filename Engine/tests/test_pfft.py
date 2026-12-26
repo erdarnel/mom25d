@@ -7,6 +7,7 @@ from test_hmatrix import gcpw
 
 from mom25d import Dielectric, Layout, Solver, Stackup, Substrate, _fast, mm
 from mom25d.hmatrix import HOperator
+from mom25d.nearinterp import NearInterp
 
 pytestmark = pytest.mark.skipif(not _fast.ENABLED, reason="the FFT operator needs numba")
 SUB = Substrate(3.66, 0.254 * mm, 0.0037, 5.8e7)
@@ -150,6 +151,58 @@ def test_preconditioner_of_a_nearby_frequency(method, monkeypatch):
     (a, la), (b, lb), (c, lc) = run(1.0), run(1.2), run(1.2, spoil=True)
     assert la == [False] * 4 and lb == [False, True, True, False] and lc == [False] * 4
     assert np.abs(a - b).max() < 1e-6 and np.abs(a - c).max() < 1e-6
+
+
+@pytest.mark.parametrize("f0", [0.1e9, 5e9])
+def test_near_couplings_interpolated_over_frequency(f0, monkeypatch):
+    """Sweep, adaptive sweep and a second sweep: S as with exact fills, most frequencies without a fill (decision 62)."""
+    m, st = transition()
+    f = np.linspace(f0, f0 + 20e9, 10)
+
+    def run(tol):
+        monkeypatch.setattr(NearInterp, "TOL", tol)
+        s = Solver(m, st, verbose=False, method="pfft")
+        return s, s.sweep(f, adaptive=adaptive)
+
+    adaptive = None
+    (_, a), (s, b) = run(0), run(1e-4)
+    fills, taken = s._hop.near_interp.count
+    assert np.abs(a.S - b.S).max() < 1e-4
+    assert 3 <= fills <= 8 and taken >= f.size - fills
+    s.sweep(f[5:7])  # stored fills are used again
+    assert s._hop.near_interp.count[0] == fills
+    adaptive = 1e-3
+    (_, a), (s, b) = run(0), run(1e-4)
+    k = a.solved & b.solved
+    assert np.abs(a.S - b.S)[k].max() < 2e-4 and s._hop.near_interp.count[1] > 0 and not s._adaptive
+
+
+def test_near_couplings_are_filled_where_interpolation_fails(monkeypatch):
+    """Too few fills over a wide band: noticed from the kernels, and filled."""
+    m, st = transition()
+    monkeypatch.setattr(NearInterp, "START", 10.0)
+    s = Solver(m, st, verbose=False, method="pfft")
+    f = np.linspace(1e9, 40e9, 8)
+    b = s.sweep(f).S
+    assert s._hop.near_interp.count[0] > 3
+    monkeypatch.setattr(NearInterp, "TOL", 0)
+    assert np.abs(b - Solver(m, st, verbose=False, method="pfft").sweep(f).S).max() < 1e-4
+
+
+def test_no_memory_for_near_fills(monkeypatch):
+    """Every frequency is filled once, and nothing is stored."""
+    m, st = transition()
+    monkeypatch.setattr(NearInterp, "MEMORY", 0.0)
+    s = Solver(m, st, verbose=False, method="pfft")
+    s.sweep(np.linspace(9e9, 11e9, 8))
+    assert s._hop.near_interp.count == [8, 0] and not s._hop.near_interp.fills
+
+
+def test_few_frequencies_store_nothing():
+    m, st = transition()
+    s = Solver(m, st, verbose=False, method="pfft")
+    s.sweep([5e9, 6e9])
+    assert not s._hop.near_interp.fills
 
 
 @pytest.mark.parametrize("plane", [False, True])

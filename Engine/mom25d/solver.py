@@ -1046,6 +1046,7 @@ class Solver:
             method = self._auto_method(mesh)
         self.method = method
         self._hop = None
+        self._adaptive = False  # in an adaptive sweep
         self.z0_fixed = None if z0 is None else np.asarray(z0, float)
         v = mesh.nodes
         self.rho_max = 1.02 * np.hypot(*(v.max(0) - v.min(0)))
@@ -1245,6 +1246,16 @@ class Solver:
             self._apm = ApertureModel(self)
         return self._apm
 
+    def _operator(self):
+        """The compressed operator of the H-matrix / FFT solver."""
+        if self._hop is None:
+            if self.method == "pfft":
+                from .pfft import PFFTOperator as HOperator
+            else:
+                from .hmatrix import HOperator
+            self._hop = HOperator(self, verbose=self.verbose)
+        return self._hop
+
     def solve_currents(self, freq, excitations=None, greens=None, Z=None, interp=None):
         """RWG (+ via segment) coefficients for the given excitations
         (default: one column per port, 1 V delta gap). Z: a precomputed
@@ -1256,13 +1267,7 @@ class Solver:
         if excitations is None:
             excitations = self.port_excitations()
         if self.method in ("hmatrix", "pfft") and Z is None:
-            from .hmatrix import HOperator
-
-            if self._hop is None:
-                if self.method == "pfft":
-                    from .pfft import PFFTOperator as HOperator
-                self._hop = HOperator(self, verbose=self.verbose)
-            self._hop.assemble(g, *self._zs(freq))
+            self._operator().assemble(g, *self._zs(freq))
             t2 = time.time()
             rhs = excitations if self.Lm is None else np.hstack([excitations, self.Lm])
             # each GMRES solve is one column: solve repeated columns once (an internal
@@ -1564,6 +1569,9 @@ class Solver:
                 done_mask[:] = False
         if not done_mask.all():
             self._wait_memory(self.memory_estimate(interp), wait_memory)
+            if self.method == "pfft":  # near couplings interpolated when enough frequencies are to come
+                left = np.unique(freqs[~done_mask])
+                self._operator().near_interp.plan = () if self._adaptive else left if left.size >= 8 else None
         t_start = time.time()
         n_new = 0
         for fi, f in enumerate(freqs):
@@ -1680,7 +1688,11 @@ class Solver:
         state = [None]
         if np.ndim(start):
             start = [int(np.abs(f - x).argmin()) for x in np.ravel(start)]
-        Y, solved, err, ok = adaptive(f, solve, start, tol, max_points=max_points, report=report)
+        self._adaptive = True
+        try:
+            Y, solved, err, ok = adaptive(f, solve, start, tol, max_points=max_points, report=report)
+        finally:
+            self._adaptive = False
         if not ok:
             warnings.warn(f"adaptive sweep stopped at {len(order)} points before reaching {tol:g} in |S| "
                           f"(last prediction off by {err:.1e})", RuntimeWarning, stacklevel=3)

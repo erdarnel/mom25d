@@ -29,6 +29,7 @@ from . import _fast
 from .constants import EPS0, MU0
 from .hmatrix import HOperator, _Cluster, _dist
 from .integrals import TRI3_BARY, TRI3_W
+from .nearinterp import NearInterp
 
 if _fast.ENABLED:
     import numba as nb
@@ -241,6 +242,7 @@ class PFFTOperator(HOperator):
         # whose every entry gets the grid value subtracted.
         self.walls, self.geom.walls = self.geom.walls, None
         self._grid_setup()
+        self.near_interp = NearInterp(self)
 
     def _root(self, pos, leaf, nodes):
         """One tree per size class, so that a large triangle does not make a cluster of small ones near to everything."""

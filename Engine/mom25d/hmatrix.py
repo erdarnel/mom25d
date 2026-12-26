@@ -174,6 +174,7 @@ class HOperator:
 
         t0 = time.time()
         self.solver, self.tol, self.verbose = solver, tol, verbose
+        self.near_interp = None  # nearinterp.NearInterp: near couplings interpolated over frequency
         self._prec = self._pinfo = None  # preconditioner and where it comes from (solve)
         m = solver.mesh
         st = solver.stack
@@ -237,6 +238,7 @@ class HOperator:
         for a, b in near:
             nbr.setdefault(a.id, (a, []))[1].append(b)
         self._near_setup(nbr, near_factor, far_factor, block)
+        self._near_index()
         self._pad_setup(near_factor, far_factor, block)
         if self.PREC_CHARGE:
             self._charge_setup()
@@ -446,18 +448,13 @@ class HOperator:
                         out[np.ix_(ri, ci)] += jwmu * za + inv_jwe * zv
         return out
 
-    def assemble(self, greens, zs=0.0, zs_via=None):
-        """Near sparse matrix, far low-rank blocks and dense via / antipad
-        parts at greens' frequency. zs: a number or one per RWG basis
-        (zs_via: via walls, default zs); thick-metal side walls (geom.walls)
-        go into the near matrix."""
-        t0 = time.time()
-        omega = greens.omega
+    def _near_fill(self, greens):
+        """Near matrix (data in the pattern of _near_index), without metal losses and walls, and the charge integrals of the
+        pairs self._K."""
+        omega, g = greens.omega, self.geom
         jwmu, inv_jwe = 1j * omega * MU0, 1 / (1j * omega * EPS0)
-        self.inv_jwe = inv_jwe
-        g = self.geom
         cA, cV = g.cA, g.cV
-        ii, jj, vv = [], [], []
+        vv = []
         Kd = np.zeros(self._K[1].size, complex) if self.PREC_CHARGE else None
         for kl, (rows, cols, src, col_loc, ch) in enumerate(self.leaves):
             blk = np.zeros((rows.size, cols.size), complex)
@@ -479,10 +476,47 @@ class HOperator:
                 Cl = np.broadcast_to(col_loc[None, :, None, :], vals.shape)
                 ok = (Rl >= 0) & (Cl >= 0)
                 np.add.at(blk, (Rl[ok], Cl[ok]), vals[ok])
-            r_, c_ = np.meshgrid(rows, cols, indexing="ij")
-            ii.append(r_.ravel())
-            jj.append(c_.ravel())
             vv.append(blk.ravel())
+        d = np.concatenate(vv)[self._near_order]
+        if not self._near_done:  # pairs that never couple (either side of a plane) are left out from the first fill on
+            self._near_done, nz = True, (d != 0) | (d[self._near_mirror] != 0)
+            if not nz.all():
+                M = sp.csr_matrix((self._near_order + 1, self._near_ind, self._near_ptr), shape=(self.nb, self.nb))
+                M.data[~nz] = 0
+                M.eliminate_zeros()
+                self._near_pattern(M)
+                d = d[nz]
+        return 0.5 * (d + d[self._near_mirror]), Kd  # exact Galerkin Z is symmetric
+
+    def _near_index(self):
+        """Pattern of the near matrix (csr) and the place of its entries in the leaves' blocks."""
+        i = np.concatenate([np.repeat(r, c.size) for r, c, *_ in self.leaves]).astype(np.int32)
+        j = np.concatenate([np.tile(c, r.size) for r, c, *_ in self.leaves]).astype(np.int32)
+        M = sp.csr_matrix((np.arange(1, i.size + 1), (i, j)), shape=(self.nb, self.nb))
+        M.sort_indices()
+        assert M.nnz == i.size  # every pair once
+        self._near_done = False
+        self._near_pattern(M)
+
+    def _near_pattern(self, M):
+        T = sp.csr_matrix((np.arange(M.nnz), M.indices, M.indptr), shape=M.shape).T.tocsr()
+        assert np.array_equal(T.indices, M.indices)  # in both orders
+        self._near_ptr, self._near_ind, self._near_order, self._near_mirror = M.indptr, M.indices, M.data - 1, T.data
+
+    def assemble(self, greens, zs=0.0, zs_via=None):
+        """Near sparse matrix, far low-rank blocks and dense via / antipad
+        parts at greens' frequency. zs: a number or one per RWG basis
+        (zs_via: via walls, default zs); thick-metal side walls (geom.walls)
+        go into the near matrix."""
+        t0 = time.time()
+        omega = greens.omega
+        jwmu, inv_jwe = 1j * omega * MU0, 1 / (1j * omega * EPS0)
+        self.inv_jwe = inv_jwe
+        g = self.geom
+        cA, cV = g.cA, g.cV
+        near, Kd = (self.near_interp or self._near_fill)(greens)
+        self.near = sp.csr_matrix((near, self._near_ind, self._near_ptr), shape=(self.nb, self.nb))
+        ii, jj, vv = [], [], []
         if np.any(zs):
             gi, gj, gg = g.gram
             ii.append(gi)
@@ -497,9 +531,9 @@ class HOperator:
                 ii.append(W["idx"])
                 jj.append(W["idx"])
                 vv.append((zs[W["idx"]] if np.ndim(zs) else zs) * W["hl"])
-        near = sp.coo_matrix((np.concatenate(vv), (np.concatenate(ii), np.concatenate(jj))),
-                             shape=(self.nb, self.nb)).tocsr()
-        self.near = 0.5 * (near + near.T)  # exact Galerkin Z is symmetric
+        if vv:
+            M = sp.csr_matrix((np.concatenate(vv), (np.concatenate(ii), np.concatenate(jj))), shape=self.near.shape)
+            self.near = (self.near + 0.5 * (M + M.T)).tocsr()
         t1 = time.time()
         # far blocks
         self.lowrank = []

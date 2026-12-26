@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **FFT solver: near couplings interpolated over frequency** (decision 62) in sweeps of 8 or more frequencies and in adaptive sweeps, checked at every frequency; S changes by less than 1e-4.
+  N 18 130, 20-25 GHz, 11 frequencies, set-up included: 23.0 -> 18.5 s per frequency, 5.0 -> 5.3 GB; an interpolated frequency on its own 13.6 s. `NearInterp.TOL = 0` (`mom25d.nearinterp`) turns it off.
 - **H-matrix and FFT solvers: faster sweeps** (decision 61). The preconditioner is kept between neighbouring frequencies while that saves time (`HOperator.REUSE = 1` turns it off); S changes by
   less than 1e-8. FFT, N 18 130: 26 -> 22 s per frequency, 53 -> 37 s with three jobs at once. H-matrix, N 3125: 6.0 -> 4.7 s, with two jobs at once 20 -> 5.5 s (small products now run on one BLAS thread).
 - **Fixed: "GMRES did not converge (6 iterations ...)"** at single frequencies of a well-conditioned model (decision 61).

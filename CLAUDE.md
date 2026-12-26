@@ -1054,6 +1054,15 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     - **False stall:** `block_gmres` gave up if |r| had not halved in a cycle, the first one included. That one ends at |prec(r)| <= rtol |prec(b)|, where |r| was still 0.64 |b| (via through a 0.7 mm opening, H-matrix,
       14 GHz, neighbours fine): "GMRES did not converge (6 iterations ...)" though the matrix is well conditioned. Judged from the second cycle on now: 14 iterations.
 
+62. **Near couplings of the FFT operator interpolated over frequency** (2026-12-26; `nearinterp.py`, tests `test_near_couplings_*` in `test_pfft.py`). Sweeps of 8 or more frequencies and adaptive sweeps.
+    - near / omega (magnetic) and the charge integrals K, each a polynomial through stored fills (complex64). With omega^2 gA, as in FreqInterp, two more fills are needed. K keeps loops free of charge.
+    - **Error known at every frequency:** the integrals are linear in the kernels, so the same polynomial is tried on 4 pi r gA and 4 pi r gV (the exact ones are there anyway) up to the reach of the near pairs. Above
+      `TOL` = 1e-4 the frequency is filled and stored. |dS| against that error, 2-32 GHz, N 6754: 4 / 5 / 6 / 8 fills 3e-4 / 1e-4 / 6e-5 / 2e-5 at 2e-3 / 5e-4 / 9e-5 / 1e-5 (the last is the noise of the kernel tables).
+    - |dS| <= 9e-5 against exact fills (thick copper 1-31 GHz; two levels 0.2-30.2 GHz 8e-6; N 18 130, 20-25 GHz 5e-5): below the operator's own error to dense.
+    - Fills at the start: 3 for 20-25 GHz, up to 8 for 1-31 GHz. Stored ones are used again by later sweeps of the same Solver (other `values`).
+    - N 18 130, 20-25 GHz, 11 frequencies, set-up included: 23.0 -> 18.5 s per frequency, 5.0 -> 5.3 GB; an interpolated frequency on its own 13.6 s.
+    - Not for the H-matrix: its near matrix holds both parts together. Vias, grid kernels and the grid correction of the near pairs are still computed at every frequency (1.6 / 1.0 / 1.8 s of 13.6 s).
+
 ## Validation baseline (keep these numbers when changing things)
 
 - εr=1 slab vs images: < 1e-6 (relative to 1/4πR), 1–30 GHz.
