@@ -1043,6 +1043,17 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     - The linear function of a via piece inside the copper (between the two sheets) stays: without it the phase is 0.7-1.4 deg further ahead.
     - |dS| to dense, N 1943 / 4262: H-matrix 2.2e-4 at 0.1 GHz, <= 4e-5 above; FFT 1.1e-3 at 0.1 GHz, <= 9e-5 above. N 28 591 with 295 vias, FFT, 3 / 30 GHz: 161 / 98 s, 7.7 GB (quasi-static 65 / 65 s, 6.2 GB).
 
+61. **Preconditioner kept between neighbouring frequencies; one BLAS thread for small blocks; no false stall in GMRES** (2026-12-26; `HOperator.REUSE`, tests
+    `test_preconditioner_of_a_nearby_frequency`, `test_gmres_goes_on_when_only_the_preconditioned_residual_dropped`). H-matrix and FFT solvers.
+    - Kept while the frequency is within a factor 1.2 of the one it was made at and while the extra iterations cost less than set-up and extra iterations per use so far; made anew if a block needs more than twice
+      the iterations (+ 10) or misses rtol. The tolerance is the same: |dS| <= 5e-9 (4 sweeps up to 2-32 GHz). When it is dropped depends on run times, so the last digits can differ from run to run.
+    - Iterations with that of f0 at f0 x 1.02 / 1.1 / 1.2 / 1.4 / 2: 8 / 10 / 12 / 13 / 19 instead of 6 (FFT, N 18 130, 1 GHz); 16 / 22 / 24 / 40 / 72 instead of 15-20 (H-matrix, N 3125, 20 GHz).
+    - Thick-copper board, FFT, N 18 130, about 20 GHz: 26.0 -> 21.7 s per frequency, 4.7 -> 5.0 GB; three jobs at once 53 -> 37.5 s. No gain at N 3000 (set-up < 0.2 s).
+    - **BLAS threads:** SuperLU and the far blocks (ACA) make thousands of small products. The threads of several jobs wait for each other: far blocks at N 3125 1.5 s alone, 17 s with two jobs; now 0.9 / 1.1 s.
+      Per frequency 6.0 -> 4.7 s alone, 20.3 -> 5.5 s with two jobs. numba threads above the number of cores (4 jobs x 8 on 22) still cost as much: set MOM25D_THREADS.
+    - **False stall:** `block_gmres` gave up if |r| had not halved in a cycle, the first one included. That one ends at |prec(r)| <= rtol |prec(b)|, where |r| was still 0.64 |b| (via through a 0.7 mm opening, H-matrix,
+      14 GHz, neighbours fine): "GMRES did not converge (6 iterations ...)" though the matrix is well conditioned. Judged from the second cycle on now: 14 iterations.
+
 ## Validation baseline (keep these numbers when changing things)
 
 - εr=1 slab vs images: < 1e-6 (relative to 1/4πR), 1–30 GHz.

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **H-matrix and FFT solvers: faster sweeps** (decision 61). The preconditioner is kept between neighbouring frequencies while that saves time (`HOperator.REUSE = 1` turns it off); S changes by
+  less than 1e-8. FFT, N 18 130: 26 -> 22 s per frequency, 53 -> 37 s with three jobs at once. H-matrix, N 3125: 6.0 -> 4.7 s, with two jobs at once 20 -> 5.5 s (small products now run on one BLAS thread).
+- **Fixed: "GMRES did not converge (6 iterations ...)"** at single frequencies of a well-conditioned model (decision 61).
 - **Results change: full-wave vias with thick copper** (decision 60). Models with `add_thickness` kept the old quasi-static vias (with a warning); now they get the same
   default vias as thin copper, in every solver. Two lines in one stitched pour, 35 um copper, 5-25 GHz: coupling within 1.7 dB of Palace; before it was 14-34 dB too high from 10 GHz up.
   The old result: `Solver(vias="quasi-static")`.

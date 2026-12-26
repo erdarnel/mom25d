@@ -109,6 +109,49 @@ def test_preconditioner_iterations_at_low_frequency():
     assert HOperator.PREC_CHARGE and max(s._hop.stats["gmres_iterations"]) < 25
 
 
+def test_gmres_goes_on_when_only_the_preconditioned_residual_dropped():
+    """The true residual can still be near 1 when the preconditioned one has reached rtol: no stall (decision 61)."""
+    from mom25d.blockgmres import block_gmres
+
+    rng = np.random.default_rng(3)
+    d = np.where(np.arange(200) < 100, 1.0, 1e6)
+    E = np.eye(200) + 0.02 * rng.standard_normal((200, 200))
+    B = np.where(d[:, None] == 1, rng.standard_normal((200, 2)), 0) + 0j
+    first = block_gmres(lambda x: d[:, None] * x, B, lambda y: E @ (y / d[:, None]), maxiter=8)[1]
+    X, res, _ = block_gmres(lambda x: d[:, None] * x, B, lambda y: E @ (y / d[:, None]))
+    assert res.max() < 1e-6 and np.abs(X - B / d[:, None]).max() < 1e-6, first
+
+
+@pytest.mark.parametrize("method", ["hmatrix", "pfft"])
+def test_preconditioner_of_a_nearby_frequency(method, monkeypatch):
+    """Kept over small steps (same S, more iterations at most), dropped for a large one, replaced when it fails."""
+    m, st = transition()
+    f = np.array([9e9, 9.5e9, 10e9, 20e9])
+
+    def run(reuse, spoil=False):
+        monkeypatch.setattr(HOperator, "REUSE", reuse)
+        s, log = Solver(m, st, verbose=False, method=method), []
+        solve = HOperator.solve
+
+        def logged(op, *a, **k):
+            if op._prec_old:
+                op._pinfo["done"] = False
+                if spoil:
+                    op._prec = lambda y: y
+            x = solve(op, *a, **k)
+            op._pinfo["done"] = False  # it depends on run times
+            log.append("kept" in op.stats["precond"])
+            return x
+
+        with monkeypatch.context() as c:
+            c.setattr(HOperator, "solve", logged)
+            return s.sweep(f, interp=None).S, log
+
+    (a, la), (b, lb), (c, lc) = run(1.0), run(1.2), run(1.2, spoil=True)
+    assert la == [False] * 4 and lb == [False, True, True, False] and lc == [False] * 4
+    assert np.abs(a - b).max() < 1e-6 and np.abs(a - c).max() < 1e-6
+
+
 @pytest.mark.parametrize("plane", [False, True])
 def test_two_levels_apart(plane):
     """Copper on two levels that do not see each other's near field: farther apart than the near range (their charge coupling

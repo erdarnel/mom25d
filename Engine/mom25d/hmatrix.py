@@ -39,6 +39,14 @@ from . import _fast
 from .constants import EPS0, MU0
 from .integrals import TRI3_BARY, TRI3_W, TRI7_W, potential_integrals, quad_points
 
+try:
+    from threadpoolctl import threadpool_limits
+except ImportError:  # BLAS keeps its threads
+    from contextlib import nullcontext
+
+    def threadpool_limits(*_):
+        return nullcontext()
+
 
 class _Cluster:
     __slots__ = ("idx", "lo", "hi", "children", "id", "smax")
@@ -158,6 +166,7 @@ class HOperator:
     PREC_CHARGE = True  # preconditioner with the charge part truncated by triangle pairs; False: plain entries
     PREC_SIZES = 6.0  # plain preconditioner: near entries within this many cell sizes (3: 30x more GMRES its)
     PREC_SIZES_CHARGE = 2.0  # the same for the charge-consistent one (3: 7 instead of 9 its, more fill)
+    REUSE = 1.2  # the preconditioner of another frequency is kept up to this ratio of frequencies while it saves time (1: never)
 
     def __init__(self, solver, leaf=48, eta=1.0, tol=1e-4, near_factor=3.0, far_factor=10.0,
                  block=32, verbose=True):
@@ -165,6 +174,7 @@ class HOperator:
 
         t0 = time.time()
         self.solver, self.tol, self.verbose = solver, tol, verbose
+        self._prec = self._pinfo = None  # preconditioner and where it comes from (solve)
         m = solver.mesh
         st = solver.stack
         via_z = {n: st.level_z(n) for n in m.layer_names + list(getattr(m, "planes", []))}
@@ -495,23 +505,25 @@ class HOperator:
         self.lowrank = []
         dense = []  # blocks stored as they are: folded into one sparse matrix below
         nent = 0
-        for a, b in self.far:
-            R, C = a.idx, b.idx
-            # centroid rule once the clusters are >= 8 triangle sizes apart
-            cen = _dist(a, b) >= self.CEN * max(self.bsize[R].max(), self.bsize[C].max())
-            res = None
-            if min(R.size, C.size) > self.SMALL:
-                res = _aca(lambda i: self._eval(greens, R[i:i + 1], C, cen)[0],
-                           lambda j: self._eval(greens, R, C[j:j + 1], cen)[:, 0],
-                           R.size, C.size, self.tol, max(2, min(R.size, C.size) // 3))
-            if res is None:  # small or not low rank: store the block itself
-                Bk = self._eval(greens, R, C, cen)
-                dense.append((R, C, Bk))
-                nent += Bk.size
-            else:
-                U, Vv = res
-                self.lowrank.append((R, C, U, Vv))
-                nent += U.size + Vv.size
+        with threadpool_limits(1, "blas"):  # thousands of small products: one thread is faster, and with two jobs at a time
+            # the threads waited for each other (1.5 -> 17 s at N 3125)
+            for a, b in self.far:
+                R, C = a.idx, b.idx
+                # centroid rule once the clusters are >= 8 triangle sizes apart
+                cen = _dist(a, b) >= self.CEN * max(self.bsize[R].max(), self.bsize[C].max())
+                res = None
+                if min(R.size, C.size) > self.SMALL:
+                    res = _aca(lambda i: self._eval(greens, R[i:i + 1], C, cen)[0],
+                               lambda j: self._eval(greens, R, C[j:j + 1], cen)[:, 0],
+                               R.size, C.size, self.tol, max(2, min(R.size, C.size) // 3))
+                if res is None:  # small or not low rank: store the block itself
+                    Bk = self._eval(greens, R, C, cen)
+                    dense.append((R, C, Bk))
+                    nent += Bk.size
+                else:
+                    U, Vv = res
+                    self.lowrank.append((R, C, U, Vv))
+                    nent += U.size + Vv.size
         # dense far blocks (small or not low rank; most of them in a board with many
         # small clusters) as one sparse matrix F (each block once; the matvec adds
         # F x + F^T x): a single sparse product instead of thousands of small BLAS
@@ -604,7 +616,10 @@ class HOperator:
             K = sp.csr_matrix((0.5 * (Kd + Kd[self._Kt]), self._K[1], self._K[0]), shape=(g.nt, g.nt))
             self._charge_done(K, inv_jwe)
             self._Qvv = None if IVvv is None else 0.5 * inv_jwe * (IVvv + IVvv.T)
-        self._prec = None
+        old, self._freq = self._pinfo, greens.omega / (2 * np.pi)
+        if old is None or old["done"] or max(self._freq / old["freq"], old["freq"] / self._freq) >= self.REUSE:
+            self._prec = self._pinfo = None
+        self._prec_old = self._prec is not None  # of an earlier assembly
         return self
 
     def _wave_blocks(self, greens, IVpad, zs):
@@ -648,6 +663,7 @@ class HOperator:
 
     def _preconditioner(self):
         if self._prec is None:
+            t0 = time.time()
             nb, nx = self.nb, self.nv + self.nf + self.na
             # LU of the whole near matrix filled in badly (99 s at N 10^4);
             # the dominant local couplings are enough to precondition
@@ -693,7 +709,9 @@ class HOperator:
             try:
                 # complex symmetric pattern: minimum degree without pivoting has 3x less fill than COLAMD with
                 # pivoting and is ~5x faster; checked with one solve
-                lu = spla.splu(Pm, permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True))
+                with threadpool_limits(1, "blas"):  # its blocks are small: threads do not help, and beside other jobs they waited
+                    # for each other (5 -> 40 s with three jobs at a time)
+                    lu = spla.splu(Pm, permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True))
                 v = np.random.default_rng(0).standard_normal(Pm.shape[0]).astype(complex)
                 if np.linalg.norm(Pm @ lu.solve(v) - v) < 1e-6 * np.linalg.norm(v):
                     self._prec, kind = lu.solve, "sparse LU"
@@ -707,6 +725,8 @@ class HOperator:
                     ilu = spla.spilu(Pm, drop_tol=1e-5, fill_factor=20)
                     self._prec, kind = ilu.solve, "ILU"
             self.stats["precond"] = f"{kind} {time.time() - t:.1f}s ({Pm.nnz / 1e6:.1f} M nnz)"
+            self._prec_old = False
+            self._pinfo = dict(freq=self._freq, setup=time.time() - t0, steps=None, spent=0.0, used=0, done=False)
         return self._prec
 
     BLOCK = 16  # right-hand sides solved together
@@ -715,13 +735,23 @@ class HOperator:
         """Z^-1 B (columns of B) by preconditioned block GMRES (blockgmres.py), BLOCK columns together, at most maxiter
         steps. A column that stalls just above rtol is accepted, with a warning, if its residual is within the operator's own
         accuracy, else it raises."""
-        from .blockgmres import block_gmres
-
         B = np.asarray(B, complex)
         own = np.r_[0:self.nb + self.nv - self.nl_via, self.nb + self.nv:self.N]  # the solver's unknowns among the operator's
         if self.nl_via:
             B = np.insert(B, [self.nb + self.nv - self.nl_via] * self.nl_via, 0, axis=0)
-        X, prec, its = np.empty_like(B), self._preconditioner(), []
+        X = None
+        if self._prec is not None and self._prec_old:
+            self.stats["precond"] = f"kept from {self._pinfo['freq'] / 1e9:g} GHz"
+            X, its = self._solve_with_old(B, rtol, maxiter)
+        if X is None:
+            X, its = self._solve_with_own(B, rtol, maxiter)
+        self.stats["gmres_iterations"] = its
+        return X[own]
+
+    def _solve_with_own(self, B, rtol, maxiter):
+        from .blockgmres import block_gmres
+
+        X, prec, its, t, steps, stalled = np.empty_like(B), self._preconditioner(), [], time.time(), 0, False
         for k in range(0, B.shape[1], self.BLOCK):
             b = B[:, k:k + self.BLOCK]
             X[:, k:k + self.BLOCK], res, n = block_gmres(self.matvec, b, prec, rtol, maxiter)
@@ -729,13 +759,46 @@ class HOperator:
                 raise RuntimeError(f"GMRES did not converge ({n.max()} iterations, rhs {k + int(res.argmax())}, "
                                    f"residual {res.max():.1e})")
             if res.max() > rtol:
+                stalled = True
                 warnings.warn(f"GMRES stopped at residual {res.max():.1e} (target {rtol:g}) after {n.max()} iterations: "
-                              f"accepted (operator tolerance {self.tol:g})", RuntimeWarning, stacklevel=2)
+                              f"accepted (operator tolerance {self.tol:g})", RuntimeWarning, stacklevel=3)
             its += [int(i) for i in n]
+            steps += int(n.max())
             if self.verbose:
                 print(f"    GMRES rhs {k + 1}-{k + b.shape[1]} of {B.shape[1]}: {n.max()} iterations", flush=True)
-        self.stats["gmres_iterations"] = its
-        return X[own]
+        if steps:
+            self._pinfo.update(steps=steps, rhs=B.shape[1], step=(time.time() - t) / steps, spent=self._pinfo["setup"], used=1,
+                               done=stalled)  # an older one would not reach rtol either
+        return X, its
+
+    def _solve_with_old(self, B, rtol, maxiter):
+        """solve() with the preconditioner of another frequency: the same tolerances, more iterations. (None, None), and no
+        preconditioner any more, if a block needs more than twice the iterations (+ 10) or misses rtol. The preconditioner is
+        given up for the next frequency once its extra iterations cost more than set-up and extra iterations per use so far."""
+        from .blockgmres import block_gmres
+
+        q = self._pinfo
+        if q["steps"] is None or q["rhs"] != B.shape[1]:
+            self._prec = self._pinfo = None
+            return None, None
+        nblk = -(-B.shape[1] // self.BLOCK)
+        limit = min(maxiter, 2 * -(-q["steps"] // nblk) + 10)
+        X, its, steps = np.empty_like(B), [], 0
+        for k in range(0, B.shape[1], self.BLOCK):
+            b = B[:, k:k + self.BLOCK]
+            X[:, k:k + self.BLOCK], res, n = block_gmres(self.matvec, b, self._prec, rtol, limit)
+            if res.max() > rtol:
+                self._prec = self._pinfo = None
+                return None, None
+            its += [int(i) for i in n]
+            steps += int(n.max())
+            if self.verbose:
+                print(f"    GMRES rhs {k + 1}-{k + b.shape[1]} of {B.shape[1]}: {n.max()} iterations", flush=True)
+        extra = max(0, steps - q["steps"]) * q["step"]
+        q["spent"] += extra
+        q["used"] += 1
+        q["done"] = extra > q["spent"] / q["used"]
+        return X, its
 
     def summary(self):
         s = self.stats
