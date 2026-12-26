@@ -320,7 +320,8 @@ level at its other face) and the two sheets are joined by vertical side-wall
 currents along every copper edge. Ports and lumped gaps span both sheets;
 each sheet carries the loss of one face. Two sheets give ~90 % of the
 thickness effect of a 2D field solution (35 um on a 50-ohm microstrip:
-Z0 -1.0 vs -1.1 ohm). N roughly doubles.
+Z0 -1.0 vs -1.1 ohm). N roughly doubles. Vias are full-wave as with thin
+copper.
 
 ## Fields and 3D viewers
 

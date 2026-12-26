@@ -145,10 +145,10 @@ def test_split_barrels_refuses_what_it_cannot_do():
 
 
 @pytest.mark.parametrize("method", ["pfft", "hmatrix"])
-@pytest.mark.parametrize("case", ["traces", "antipads"])
+@pytest.mark.parametrize("case", ["traces", "antipads", "thick"])
 def test_compressed_solvers_match_dense(case, method):
     """The linear functions as unknowns of the operator (decision 52) against their elimination in the dense solver: vias between
-    traces and ground, and pieces of a caged via that only meet antipads."""
+    traces and ground (thin and thick copper), and pieces of a caged via that only meet antipads."""
     pytest.importorskip("triangle")
     pytest.importorskip("numba")
     f = np.array([1, 10, 30]) * GHz
@@ -164,7 +164,11 @@ def test_compressed_solvers_match_dense(case, method):
         lay.add_via(0, 0, drill=0.2 * mm)
         lay.add_port("P1", (-3 * mm, 0), "-x", W, 6 * mm)
         lay.add_port("P2", (3 * mm, 0), "+x", W, 6 * mm)
-        m, st = lay.mesh(0.4 * mm, 0.08 * mm, kind="tri").split_barrels(4), Stackup([Dielectric(H, 3.66, 0.0037)], {"top": 1})
+        st = Stackup([Dielectric(H, 3.66, 0.0037)], {"top": 1})
+        if case == "thick":
+            lay.add_thickness("top", "top_t")
+            st = THICK
+        m = lay.mesh(0.4 * mm, 0.08 * mm, kind="tri").split_barrels(4)
     a, b = (Solver(m, st, verbose=False, method=k, vias="full") for k in ("dense", method))
     assert np.abs(a.sweep(f, interp=None).renormalize(50) - b.sweep(f, interp=None).renormalize(50)).max() < 3e-4
     assert b._hop.nl_via and max(b._hop.stats["gmres_iterations"]) < 30
@@ -211,9 +215,44 @@ def test_stitched_line_pair_vs_palace():
     np.testing.assert_allclose(db[:, 2:], [[-59.4, -55.0], [-55.3, -50.1]], atol=1.5)
 
 
+THICK = Stackup([Dielectric(H, 3.66, 0.0037), Dielectric(0.035 * mm, 1.0)], {"top": 1, "top_t": 2})
+
+
+def test_thick_stitched_line_pair_vs_palace():
+    """The same pair in 35 um copper (decision 60). Palace, copper as solid blocks: near end -58.3 / -55.1 dB, far end -55.5 / -50.5 dB at
+    10 / 20 GHz. The quasi-static vias, the only ones with thick metal before, give -43.4 / -35.9 and -39.9 / -28.8 dB."""
+    pytest.importorskip("triangle")
+    lay = _pair()
+    lay.add_thickness("top", "top_t")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        s = Solver(lay.mesh(0.8 * mm, 0.12 * mm, kind="tri"), THICK, verbose=False)
+    assert s.vias_full and s.mesh.n_walls
+    r = s.sweep(np.array([10, 20]) * GHz, interp=None).renormalize(50)
+    np.testing.assert_allclose(20 * np.log10(np.abs(r[:, 2:, 0])), [[-58.3, -55.5], [-55.1, -50.5]], atol=1.5)
+    assert np.linalg.norm(r, 2, axis=(1, 2)).max() < 1
+
+
+def test_via_between_thick_levels_vs_palace():
+    """35 um strips on two levels, a via through a 0.7 mm opening between them; one piece of the via lies inside the lower strip. S21 phase in
+    Palace at 15 GHz 145.5 deg (thin copper 143.9 deg)."""
+    pytest.importorskip("triangle")
+    from test_antipad import transition
+
+    t = 0.035 * mm
+    st = Stackup([Dielectric(H, 3.66), Dielectric(t, 3.66), Dielectric(H - t, 3.66), Dielectric(H, 3.66), Dielectric(t, 1.0)],
+                 {"inner": 1, "inner_t": 2, "top": 4, "top_t": 5}, planes={"L2": 3})
+    lay = transition(0.7 * mm).layout
+    lay.add_thickness("top", "top_t")
+    lay.add_thickness("inner", "inner_t")
+    S = Solver(lay.mesh(0.4 * mm, 0.08 * mm, kind="tri"), st, verbose=False).sweep([15 * GHz], interp=None).S[0]
+    assert abs(np.angle(S[1, 0], deg=True) - 145.5) < 1.5 and abs(abs(S[0, 0]) - 0.22) < 0.03
+    assert np.linalg.norm(S, 2) < 1.002
+
+
 def test_default_vias():
     """vias="auto": 4 filaments except in vias that pass a plane and via ports; an earlier split by the user is kept; a later quasi-static
-    Solver on the same mesh gets the vias as drawn; box and thick metal: quasi-static with a warning."""
+    Solver on the same mesh gets the vias as drawn; box: quasi-static with a warning."""
     from test_antipad import plane_stack, transition
 
     s = Solver(transition(0.7 * mm), plane_stack(), verbose=False)
@@ -247,23 +286,16 @@ def test_no_barrel_charge_at_a_plane_without_antipad():
     assert abs(abs(a[0, 0]) - abs(b[0, 0])) < 0.04 and abs(np.angle(a[1, 0] / b[1, 0], deg=True)) < 2
 
 
-@pytest.mark.parametrize("what", ["box", "thick"])
-def test_default_vias_fall_back_with_a_warning(what):
-    """Shielding box, thick metal: quasi-static vias, as drawn, with a warning; not when they are asked for."""
+def test_default_vias_fall_back_with_a_warning():
+    """Shielding box: quasi-static vias, as drawn, with a warning; not when they are asked for."""
     lay = Layout()
     lay.add_rect(-1 * mm, -W / 2, 1 * mm, W / 2)
     lay.add_port("1", (-1 * mm, 0), "-x", W, 4 * mm)
     lay.add_via(0, 0, drill=0.3 * mm)
     st = Stackup([Dielectric(H, 3.66)] * 2, {"top": 1}, "pec")
-    if what == "box":
-        lay.add_box(-6 * mm, -3 * mm, 3 * mm, 3 * mm)
-        reason = "shielding box"
-    else:
-        lay.add_thickness("top", "top_t")
-        st = Stackup([Dielectric(H, 3.66), Dielectric(0.035 * mm, 1.0)], {"top": 1, "top_t": 2})
-        reason = "thick metal"
+    lay.add_box(-6 * mm, -3 * mm, 3 * mm, 3 * mm)
     m = lay.mesh(0.4 * mm)
-    with pytest.warns(UserWarning, match=reason):
+    with pytest.warns(UserWarning, match="shielding box"):
         s = Solver(m, st, verbose=False)
     assert not s.vias_full and len(s.mesh.vias) == 1
     with warnings.catch_warnings():

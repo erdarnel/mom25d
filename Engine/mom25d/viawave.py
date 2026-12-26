@@ -29,7 +29,9 @@ tails are taken out in closed form. Spatial arguments: axis to axis, at least th
 Antipads: the plate current of a linear function (barrel charge between two planes, part of the capacitance of a caged via)
 enters the frill equations in frill_columns; the uniform part is antipad.FrillModel's.
 
-Not covered: segments through a plane aperture (decision 36, still quasi-static), thick-metal side walls, a shielding box.
+Not covered: segments through a plane aperture (decision 36, still quasi-static), a shielding box. The vertical current of thick-metal
+side walls sees the vias through the charges at its two levels only, not through their vector potential (decision 60: up to 2 deg in
+the phase of a via at 30 GHz with 35 um copper, 0.8 dB in a coupling of -43 dB).
 
 The H-matrix and FFT solvers (decision 52) keep the linear functions as unknowns of their own instead of
 eliminating them; the FFT solver has the D kernels on its grid (pfft.py).

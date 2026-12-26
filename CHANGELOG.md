@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Results change: full-wave vias with thick copper** (decision 60). Models with `add_thickness` kept the old quasi-static vias (with a warning); now they get the same
+  default vias as thin copper, in every solver. Two lines in one stitched pour, 35 um copper, 5-25 GHz: coupling within 1.7 dB of Palace; before it was 14-34 dB too high from 10 GHz up.
+  The old result: `Solver(vias="quasi-static")`.
 - **Results change: better shapes for the field in an antipad** (decision 59), every via with `antipad=`. The shapes used before converged slowly at the rim of the hole, which left too
   little inductance where a line meets its via, most of all for thin vias. |S11| (linear) before -> now (Palace), 20 GHz: caged via through 2 planes 0.233 -> 0.252 (0.253), with a
   0.1 mm via 0.323 -> 0.357 (0.370), 5 planes 0.078 -> 0.091 (0.094). Little change through a single plane and for 10 planes. Worse for a tight 0.8 mm opening: 0.015 -> 0.007 (0.029).

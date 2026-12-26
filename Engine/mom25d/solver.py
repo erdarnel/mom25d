@@ -930,8 +930,8 @@ class Solver:
                     the strong couplings (0.3 there).
         vias      : "auto" (default): full-wave vertical via currents, coupled to the traces and varying linearly along each
                     segment (viawave.py), and every barrel as 4 filaments (Mesh.split_barrels, done here on `mesh` unless it is
-                    split already), except vias that pass a plane without connecting to it and via ports. In a shielding box or
-                    with thick metal, where these do not exist: quasi-static, with a warning.
+                    split already), except vias that pass a plane without connecting to it and via ports. In a shielding box,
+                    where these do not exist: quasi-static, with a warning.
                     "full": full-wave, barrels as the mesh has them.
                     "quasi-static": the default before decision 53: one uniform current per via, not coupled to the traces.
                     Coupling between lines through stitched ground came out 15-30 dB too high with it.
@@ -956,8 +956,8 @@ class Solver:
         self.vias_full = vias == "full" and bool(getattr(mesh, "n_vias", 0))
         self._wave = None
         if self.vias_full:
-            if getattr(mesh, "box", None) is not None or getattr(mesh, "n_walls", 0):
-                raise NotImplementedError("vias='full' with a shielding box or thick metal")
+            if getattr(mesh, "box", None) is not None:
+                raise NotImplementedError("vias='full' with a shielding box")
         self.mesh = mesh
         self.sub = substrate
         self.stack = substrate if isinstance(substrate, Stackup) else substrate.to_stackup()
@@ -1078,11 +1078,10 @@ class Solver:
         15 GHz) four filaments put the phase of S21 5 deg from openEMS and Palace, one 2.6 deg (decision 53)."""
         if not getattr(mesh, "n_vias", 0):
             return mesh, "quasi-static"
-        why = [t for t, on in (("a shielding box", getattr(mesh, "box", None) is not None), ("thick metal", getattr(mesh, "n_walls", 0))) if on]
-        if why:
+        if getattr(mesh, "box", None) is not None:
             import warnings
 
-            warnings.warn(f"quasi-static vias: full-wave vias do not work with {' or '.join(why)}. Coupling through stitched ground may "
+            warnings.warn("quasi-static vias: full-wave vias do not work with a shielding box. Coupling through stitched ground may "
                           "come out 15-30 dB too high (LIMITATIONS.md)", stacklevel=3)
             return (mesh.unsplit_barrels() if getattr(mesh, "auto_split", False) else mesh), "quasi-static"
         if getattr(mesh, "barrel_split", 1) == 1:

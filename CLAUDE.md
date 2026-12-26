@@ -965,7 +965,7 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     - Barrels become 4 filaments, in place on the caller's mesh (`mesh.auto_split`; `mesh.whole_vias` = vias as drawn, used by the viewers;
       `unsplit_barrels()` for a later quasi-static Solver on the same mesh). A split made by the user is kept.
     - One filament: vias that pass a plane without connecting to it (`split_barrels(which=)`), and via ports.
-    - Box, thick metal: quasi-static with a warning.
+    - Box: quasi-static with a warning (thick metal too until decision 60).
     - No linear function in a segment that passes a plane without an `antipad=`: its charge sat against a hole of the barrel's own size
       (|S11| 0.66 / 0.54 with 1 / 4 filaments at 15 GHz, openEMS 0.22, S21 phase 11-22 deg off).
     - Transition through one plane with a 0.7 mm hole, 15 GHz (tri mesh 0.15 mm), S21 phase minus openEMS and |S11| (openEMS 0.22):
@@ -1030,6 +1030,18 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     - **The numbers of decisions 41 and 58 for caged vias are with `split_barrels(4)` by hand;** `vias="auto"` keeps one filament there (decision 53), which gives the better |S11|. Four filaments: phase per plane within 1 %, |S11| worse;
       one filament: phase per plane 2-4 % low (capacitance), so 3-4 deg after 10 planes. Why four make the inductance too small is not known.
     - Time per frequency (4 threads): 2 / 5 / 10 planes 7.2 / 12.5 / 27.3 -> 5.6 / 7.2 / 11.4 s.
+
+60. **Full-wave vias with thick metal** (2026-12-26; tests `test_thick_stitched_line_pair_vs_palace`, `test_via_between_thick_levels_vs_palace`, case "thick" of
+    `test_compressed_solvers_match_dense`; references `ref_thick_pair_palace.py`, `ref_thick_plane_palace.py`). It was refused only because it had not been checked: the via kernels are
+    taken at every metal level, twins included, and a side wall sees them through the charges of its two halves. No new kernel.
+    - Stitched pair, 35 um, near / far end coupling minus Palace at 5 / 10 / 15 / 20 / 25 GHz: +0.3 -0.4 +1.5 -0.4 -1.6 / +0.6 +0.7 +1.0 +0.1 -0.2 dB; quasi-static vias 14 to 34 dB too high from
+      10 GHz up. At 30 GHz +2.7 / +12.1 dB, next to a resonance of the pour, with thin copper as well (+1.9 / +13.1 dB).
+    - Via through a 0.7 mm opening between two thick levels, S21 phase minus Palace at 15 / 20 / 30 GHz: 35 um -0.2 / -0.5 / -1.6 deg, 70 um +0.5 / +0.5 / +0.4 deg; |S11| within 0.05.
+    - **Left out: the mutual inductance of the vertical wall current** with vias, traces and antipads. Tried with the exact kernels (a wall as a pulse of `SectionKernels`; its self term agrees with
+      `wall_impedance` to 0.1 %): S21 phase -0.5 deg at 15 GHz, -1.9 deg at 30 GHz, couplings 0.0-0.8 dB, not closer to Palace (70 um, 30 GHz: +0.4 -> -2.8 deg). A wall - antipad term must not contain the field of the
+      wall's end charges: they are RWG charges already (with them |S11| at 9.5 GHz 0.133 -> 0.084, Palace 0.132).
+    - The linear function of a via piece inside the copper (between the two sheets) stays: without it the phase is 0.7-1.4 deg further ahead.
+    - |dS| to dense, N 1943 / 4262: H-matrix 2.2e-4 at 0.1 GHz, <= 4e-5 above; FFT 1.1e-3 at 0.1 GHz, <= 9e-5 above. N 28 591 with 295 vias, FFT, 3 / 30 GHz: 161 / 98 s, 7.7 GB (quasi-static 65 / 65 s, 6.2 GB).
 
 ## Validation baseline (keep these numbers when changing things)
 
