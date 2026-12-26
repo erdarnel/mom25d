@@ -1,14 +1,15 @@
 """Palace: caged through via through ten solid planes, half model (PMC at y = 0). Same board as ref_caged_via_openems.py.
 Reference only (not run by the tests); needs gmsh and plotly. Then: palace -np 8 config.json in the output folder.
 args: <out dir> [--square] vias as equal-area square prisms (as in openEMS; default: round) [--thru] straight L1 line (gate)
-[--h=0.05] mesh size at the via (mm) [--L=4.5] port plane |x| (mm) [--Y=4] side wall (mm)"""
+[--h=0.05] mesh size at the via (mm) [--L=4.5] port plane |x| (mm) [--Y=4] side wall (mm) [--NP=10] planes
+[--gnd=2] ground plane 2 mm below the bottom line, as in the mom25d models (default: open)"""
 import sys, os, json, numpy as np, gmsh
 out = sys.argv[1]; O = lambda k: "--" + k in sys.argv
 arg = lambda k, v: float(next((q.split("=")[1] for q in sys.argv if q.startswith(f"--{k}=")), v))
 os.makedirs(out, exist_ok=True)
 NP = int(arg('NP', 10)); T, ER, TD, W, R, RA, RP = 0.17, 3.4, 0.004, 0.36, 0.15, 0.6, 0.25
 L, Y, AIR, h0 = arg("L", 4.5), arg("Y", 4.0), arg("air", 3.0), arg("h", 0.05)
-PW, PH = 1.6, 1.2                       # port window: half width, height over the line (mm)
+ABOT = arg("gnd", AIR); PW, PH = 1.6, 1.2                       # port window: half width, height over the line (mm)
 zt = (NP + 1) * T; zp = [(k + 1) * T for k in range(NP)]
 CAGE = [(0.9 * np.cos(a), 0.9 * np.sin(a)) for a in np.pi / 6 + np.arange(3) * np.pi / 3]
 gmsh.initialize(); gmsh.option.setNumber("General.Verbosity", 2); gmsh.option.setNumber("General.NumThreads", 8)
@@ -22,7 +23,7 @@ def half(d, z):
     r = occ.addRectangle(-9, 0, z, 18, 9); return occ.intersect([(2, d)], [(2, r)])[0][0][1]
 def prism(x, y, z0, z1): return next(t for d, t in occ.extrude([(2, foot(x, y, z0))], 0, 0, z1 - z0) if d == 3)
 cut = lambda a, b: occ.cut([(2, a)], [(2, t) for t in b])[0]
-box = [occ.addBox(-L, 0, -AIR, 2*L, Y, AIR), occ.addBox(-L, 0, zt, 2*L, Y, AIR)]
+box = [occ.addBox(-L, 0, -ABOT, 2*L, Y, ABOT), occ.addBox(-L, 0, zt, 2*L, Y, AIR)]
 lay = [occ.addBox(-L, 0, k*T, 2*L, Y, T) for k in range(NP + 1)]
 thru = O("thru"); vias, sheets = [], []
 if not thru:
@@ -44,7 +45,7 @@ _, mp = occ.fragment(inp, []); occ.synchronize()
 kids = {k: {t for d, t in ch if d == k[0]} for k, ch in zip(inp, mp)}
 V = set().union(*[kids[(3, t)] for t in vias]) if vias else set()
 air = set().union(*[kids[(3, t)] for t in box]) - V; sub = set().union(*[kids[(3, t)] for t in lay]) - V
-vol = sum(occ.getMass(3, t) for t in air | sub | V); assert abs(vol - 2*L*Y*(2*AIR + zt)) < 1e-6, vol
+vol = sum(occ.getMass(3, t) for t in air | sub | V); assert abs(vol - 2*L*Y*(AIR + ABOT + zt)) < 1e-6, vol
 if V: occ.remove([(3, t) for t in V]); occ.synchronize()
 faces = lambda s: {abs(t) for d, t in gmsh.model.getBoundary([(3, v) for v in s], combined=False, oriented=False)}
 fa = faces(air | sub); port = [kids[q] & fa for q in pt]
@@ -56,7 +57,7 @@ ext = {t for t, c in cnt.items() if c == 1}; pmc, wall, pec = set(), set(), set(
 for t in ext - port[0] - port[1] - S:
     c = occ.getCenterOfMass(2, t); b = gmsh.model.getBoundingBox(2, t); fl = lambda i, v: abs(b[i] - v) < 1e-4 and abs(b[i+3] - v) < 1e-4
     if fl(1, 0): pmc.add(t)
-    elif fl(1, Y) or fl(0, -L) or fl(0, L) or fl(2, -AIR) or fl(2, zt + AIR): wall.add(t)
+    elif fl(1, Y) or fl(0, -L) or fl(0, L) or (fl(2, -AIR) and ABOT == AIR) or fl(2, zt + AIR): wall.add(t)
     else: pec.add(t)                    # via walls and ends
 A = dict(air=1, sub=2, pec=3, pmc=4, wall=5, port1=6, port2=7)
 for d, n, s in ((3, "air", air), (3, "sub", sub), (2, "pec", pec), (2, "pmc", pmc), (2, "wall", wall), (2, "port1", port[0]), (2, "port2", port[1])):
@@ -96,7 +97,7 @@ P = tri(pec); n = len(X); c, lab = sp.csgraph.connected_components(sp.coo_matrix
 u = np.unique(lab[P]); sig = lab[P[np.argmin(np.linalg.norm(X[P].mean(1) - [-L, 0.05, zt], axis=1))][0]]
 zs = [np.unique(X[np.unique(P[lab[P][:, 0] == k])][:, 2].round(3)) for k in u if k != sig]
 print("conductors", len(u), "(signal + ground parts); signal touches a plane:", any(np.isclose(X[np.unique(P[lab[P][:, 0] == sig])][:, 2], z).any() and False for z in zp))
-print("  signal extent (mm)", X[np.unique(P[lab[P][:, 0] == sig])].min(0).round(3), X[np.unique(P[lab[P][:, 0] == sig])].max(0).round(3)); assert len(u) == (11 if thru else 2)
+print("  signal extent (mm)", X[np.unique(P[lab[P][:, 0] == sig])].min(0).round(3), X[np.unique(P[lab[P][:, 0] == sig])].max(0).round(3)); assert len(u) == (11 if thru else 2) + (ABOT != AIR)
 import plotly.graph_objects as go
 def mesh3(Q, col, name, op):
     q = X[Q]; return go.Mesh3d(x=q[..., 0].ravel(), y=q[..., 1].ravel(), z=q[..., 2].ravel(), i=np.arange(0, 3*len(Q), 3), j=np.arange(1, 3*len(Q), 3), k=np.arange(2, 3*len(Q), 3), color=col, opacity=op, name=name, showlegend=True, flatshading=True)

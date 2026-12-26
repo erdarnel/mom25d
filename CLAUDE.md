@@ -391,7 +391,7 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
 
 22. **Antipads** (`add_via(antipad=)`, `antipad.py`, experimental, 2026-10-03):
    - Formulation: close the hole, put M = E x n on the aperture (+M above,
-     -M below), axisymmetric E_r = -dU/dr with U on `FRILL_RINGS` (4)
+     -M below), axisymmetric E_r = -dU/dr with U on `FRILL_RINGS` (8)
      piecewise-linear rings (geometric nodes a..b, ring 0 = 1 for r < a).
      Via split at the plane (two segments, no charge there). Testing H
      continuity: circulation of H at the plate = conduction (via, ring 0
@@ -1021,6 +1021,15 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
       10 planes +4 / +9 / +17 -> -0.1 / -0.6 / +1.0. |S11| error now up to 0.07 (linear), cause not known. One plane (openEMS, 15 GHz): 1.2 mm hole S21 +4.5 -> -0.7 deg.
     - Time: 10-plane test via 47 -> 54 s per frequency (busy machine); most of it was and is the ring spectra (`_struve`), computed anew for every section.
     - The old result: `mom25d.mesh.FRILL_UNEVEN = None` before meshing.
+59. **Shapes of the uneven field, ring spectra shared** (2026-12-26, `uneven.radial_q`, `mesh.FRILL_UNEVEN = (2, 1, 4)`, `FRILL_RINGS = 8`, `FrillModel.ring_spectra`). Rest of the |S11| error of decision 58.
+    - Even / odd excitation of the test via: the capacitance is right, the series inductance 40 pH too small, the same for 2, 5 and 10 planes, so it sits at the two ends.
+    - Cause: the "h" shapes Q = cos(j pi t). The field along the rim falls like sqrt(1 - t), the slope of a cosine like 1 - t: 2 / 5 / 18 cosines leave 39 / 30 / 26 pH. Two functions with
+      Q' = t sqrt(1 - t) and t^2 sqrt(1 - t) added to 1 and cos(pi t): 25 pH. One "e" shape is enough. m = 3 adds up to 0.005 in |S11|, left out.
+    - Check: `test_against_meshed_openings` (independent kernels), largest difference 0.145 / 0.074 / 0.045 with aperture cells of 0.1 / 0.07 / 0.05 mm.
+    - **Compare like with like:** the mom25d board has a ground plane 2 mm below the bottom line; Palace needs it too (`--gnd=2`). Palace's port phase is off by 2.6-3.1 deg per 9 mm of feed at 20-30 GHz (straight-line gate).
+    - **The numbers of decisions 41 and 58 for caged vias are with `split_barrels(4)` by hand;** `vias="auto"` keeps one filament there (decision 53), which gives the better |S11|. Four filaments: phase per plane within 1 %, |S11| worse;
+      one filament: phase per plane 2-4 % low (capacitance), so 3-4 deg after 10 planes. Why four make the inductance too small is not known.
+    - Time per frequency (4 threads): 2 / 5 / 10 planes 7.2 / 12.5 / 27.3 -> 5.6 / 7.2 / 11.4 s.
 
 ## Validation baseline (keep these numbers when changing things)
 

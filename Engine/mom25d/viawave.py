@@ -42,7 +42,6 @@ from scipy.special import j0 as bj0
 from scipy.special import jv
 from scipy.special import k1 as bk1
 
-from .antipad import ring_spectrum
 from .aperture import _hankel, _path, _rho_table
 from .constants import C0, EPS0
 from .greens import _csqrt_re_pos
@@ -373,8 +372,7 @@ class ViaWave:
                 kr, wk, pc, sp = cache[s, sd]
                 key = (s, sd, tuple(nodes))
                 if key not in cache:
-                    bes = {}
-                    cache[key] = np.stack([ring_spectrum(j, kr, nodes, bes) for j in range(nr)]) * (wk * kr / (2 * np.pi))
+                    cache[key] = fm.ring_spectra(kr, nodes) * (wk * kr / (2 * np.pi))
                     cache[key, "R"] = {}
                 wt, Rs = cache[key], cache[key, "R"]
                 rows = self.pieces[s][1]

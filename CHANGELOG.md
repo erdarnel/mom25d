@@ -2,9 +2,14 @@
 
 ## Unreleased
 
+- **Results change: better shapes for the field in an antipad** (decision 59), every via with `antipad=`. The shapes used before converged slowly at the rim of the hole, which left too
+  little inductance where a line meets its via, most of all for thin vias. |S11| (linear) before -> now (Palace), 20 GHz: caged via through 2 planes 0.233 -> 0.252 (0.253), with a
+  0.1 mm via 0.323 -> 0.357 (0.370), 5 planes 0.078 -> 0.091 (0.094). Little change through a single plane and for 10 planes. Worse for a tight 0.8 mm opening: 0.015 -> 0.007 (0.029).
+  8 rings and 20 shapes per opening (before 4 and 16). **Faster:** equal openings share their ring spectra, 1.3 / 1.7 / 2.4 times for 2 / 5 / 10 planes.
+  The old result: `mom25d.mesh.FRILL_UNEVEN = (2, 2, 2)` and `FRILL_RINGS = 4` before meshing.
 - **Results change: the field in an antipad may vary round the via** (decision 58). Before, a line running over the opening to its via saw solid plane, so
   the match came out too good and the delay too short, for short vias too. Every via with `antipad=` changes. Caged via through 2 planes, 10 GHz: S11 -41 -> -17.6 dB
-  (Palace -16.3 dB). S21 phase against Palace, 2 / 5 / 10 planes, 10-30 GHz: 4-18 deg off -> within 1 deg. |S11| is still up to about 0.07 (linear) off.
+  (Palace -16.3 dB). S21 phase against Palace, 2 / 5 / 10 planes, 10-30 GHz: 4-18 deg off -> within 1 deg with `split_barrels(4)` (default vias: 10 planes 3-4 deg ahead). |S11| is still up to about 0.07 (linear) off.
   16 more unknowns per opening. The old result: `mom25d.mesh.FRILL_UNEVEN = None` before meshing.
 - **New: warning for overlapping and duplicate vias** (decision 57) when meshing, with their numbers and positions. The solver takes them as separate barrels: on a
   shunt via (0.3 mm) a second one 0.2 mm away changed |S21| from 0.117 to 0.335 (linear, 20 GHz), and one at the same position gave a singular matrix or

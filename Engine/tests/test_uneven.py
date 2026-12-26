@@ -1,4 +1,4 @@
-"""Uneven part of the field in an antipad (uneven.py, decision 58)."""
+"""Uneven part of the field in an antipad (uneven.py, decisions 58 and 59)."""
 import numpy as np
 import pytest
 from scipy.integrate import quad
@@ -7,10 +7,25 @@ from scipy.special import jv, jvp
 import mom25d.mesh as M
 from mom25d import Dielectric, Layout, Solver, Stackup, mm
 from mom25d.antipad import FrillModel
-from mom25d.uneven import Hole, _bessel, shapes
+from mom25d.uneven import Hole, _bessel, radial_q, shapes
 
 pytest.importorskip("triangle")
-SPEC = (2, 2, 2)
+SPEC = (2, 1, 4)
+
+
+def slope(j, t):
+    """dQ_j/dt of uneven.radial_q, written out on its own."""
+    if j in (2, 3):
+        return (4 if j == 2 else 7) * t ** (j - 1) * np.sqrt(np.clip(1 - t, 0, 1))
+    n = {0: 0, 1: 1}.get(j, j - 2)
+    return -n * np.pi * np.sin(n * np.pi * t)
+
+
+def test_radial_functions():
+    t = np.linspace(0, 1, 7)[1:-1]
+    for j in range(6):
+        for x in t:
+            assert radial_q(j, x) - radial_q(j, 0) == pytest.approx(quad(lambda y: slope(j, y), 0, x)[0], abs=1e-9)
 
 
 def test_bessel_recurrence():
@@ -22,29 +37,32 @@ def test_bessel_recurrence():
 def test_radial_transforms():
     """P^ and X^ against the direct integrals of the shapes' own fields: Int E . grad(J_m c) and Int E . (z x grad)(J_m c)."""
     a, b = 0.15 * mm, 0.6 * mm
-    h = Hole(a, b, SPEC)
+    nr, nq = 2, 5
+    h = Hole(a, b, (2, nr, nq))
     for m in (1, 2):
         for kb in (0.3, 3.0, 19.0, 60.0):
             k = kb / b
             T = h.transforms(m, np.array([k + 0j]))[:, 0]
-            for j in range(2):
+            for j in range(nq):
                 R = lambda r: (t := (r - a) / (b - a)) * np.sqrt(max(1 - t, 0)) * np.cos(j * np.pi * t)
-                Q = lambda r: np.cos(j * np.pi * (r - a) / (b - a))
-                dQ = lambda r: -j * np.pi / (b - a) * np.sin(j * np.pi * (r - a) / (b - a))
+                Q = lambda r: float(radial_q(j, (r - a) / (b - a)))
+                dQ = lambda r: slope(j, (r - a) / (b - a)) / (b - a)
                 kw = dict(limit=400, epsabs=0, epsrel=1e-9)
-                assert T[j] == pytest.approx(quad(lambda r: R(r) * jv(m, k * r) * r, a, b, **kw)[0], rel=1e-5, abs=1e-14)
+                if j < nr:
+                    assert T[j] == pytest.approx(quad(lambda r: R(r) * jv(m, k * r) * r, a, b, **kw)[0], rel=1e-5, abs=1e-14)
                 # E = z x grad(Q c) = -(Q / r) c' r^ + Q' c phi^; -grad P has div(-grad P) = div E, z x grad X the same curl
                 p = quad(lambda r: Q(r) * k * jvp(m, k * r) + dQ(r) * jv(m, k * r), a, b, **kw)[0]
-                assert T[2 + j] == pytest.approx(p / k ** 2, rel=1e-5, abs=1e-14)
+                assert T[nr + j] == pytest.approx(p / k ** 2, rel=1e-5, abs=1e-14)
                 x = quad(lambda r: dQ(r) * k * jvp(m, k * r) * r + Q(r) * m ** 2 / r * jv(m, k * r), a, b, **kw)[0]
-                assert T[4 + j] == pytest.approx(x / k ** 2, rel=1e-5, abs=1e-14)
+                assert T[nr + nq + j] == pytest.approx(x / k ** 2, rel=1e-5, abs=1e-14)
 
 
-def test_against_meshed_openings():
+def test_against_meshed_openings(monkeypatch):
     """Two antipads 0.92 mm apart under a trace: the "h" shapes put on the triangle mesh of aperture.py (independent
     kernels and code) give the same self and mutual terms and the same coupling to the trace."""
     from shapely.geometry import Point
 
+    monkeypatch.setattr(M, "FRILL_UNEVEN", SPEC)
     a, b, f = 0.15 * mm, 0.4 * mm, 15e9
     O = np.array([[0, 0], [0.85 * mm, 0.35 * mm]])
     st = Stackup([Dielectric(0.17 * mm, 3.4, 0.004), Dielectric(0.25 * mm, 3.0, 0.004)], {"L1": 2}, "air", planes={"P1": 1})
@@ -64,7 +82,7 @@ def test_against_meshed_openings():
     holes = Layout()
     for o in O:
         holes.add_polygon(Point(*o).buffer(b, quad_segs=24).difference(Point(*o).buffer(a, quad_segs=12)), layer="aperture")
-    am = holes.mesh(0.1 * mm, 0.05 * mm, kind="tri")
+    am = holes.mesh(0.07 * mm, 0.035 * mm, kind="tri")
     m2 = lay.mesh(0.25 * mm, kind="tri")
     m2.set_apertures([dict(planes=("P1", "P1"), mesh=am)])
     B, Y = Solver(m2, st, verbose=False, z0=50.0).apertures().blocks(f)
@@ -84,7 +102,7 @@ def test_against_meshed_openings():
             if kind == "e":
                 continue
             c, dc = (np.sin(mu * ph), mu * np.cos(mu * ph)) if sn else (np.cos(mu * ph), -mu * np.sin(mu * ph))
-            v = (-j * np.pi / (b - a) * np.sin(j * np.pi * x) * c)[:, None] * er + (np.cos(j * np.pi * x) * dc / r)[:, None] * ep
+            v = (slope(j, x) / (b - a) * c)[:, None] * er + (radial_q(j, x) * dc / r)[:, None] * ep
             cols.append(np.where(r < b, (v * n).sum(1), 0))  # M = -z x E = grad(Q c)
             pick.append(n0 + k * ns + i)
     T = np.array(cols).T
@@ -92,11 +110,11 @@ def test_against_meshed_openings():
     d = np.sqrt(np.abs(np.diag(Fu)))
     e = np.abs(Fm - Fu) / np.outer(d, d)
     h = len(pick) // 2
-    assert e.max() < 0.12  # the mesh: falls with its cells
-    assert e[:h, h:].max() < 0.003 < 0.02 < (np.abs(Fu) / np.outer(d, d))[:h, h:].max()
+    assert e.max() < 0.09  # the mesh: 0.145 / 0.074 / 0.045 with cells of 0.1 / 0.07 / 0.05 mm
+    assert e[:h, h:].max() < 0.004 < 0.02 < (np.abs(Fu) / np.outer(d, d))[:h, h:].max()
     assert np.array_equal(m.tris, m2.tris)
     Cu, Cm = C[:m.n_basis, pick], -(B.toarray()[:m.n_basis] @ T)
-    assert np.all(np.abs(Cm - Cu).max(0) < 0.1 * np.abs(Cu).max(0))
+    assert np.all(np.abs(Cm - Cu).max(0) < 0.07 * np.abs(Cu).max(0))
 
 
 def caged(planes, f):
@@ -120,15 +138,15 @@ def caged(planes, f):
 
 
 def test_caged_via_vs_palace(monkeypatch):
-    """Two planes, 10 and 20 GHz. Palace (data/ref_caged_via_palace.py --NP=2): |S11| -16.35 / -12.10 dB, S21 phase
-    -88.44 / 184.37 deg, less what it gives for a straight line of zero length (-1.53 / -2.64 deg)."""
-    f, ph = [10e9, 20e9], np.array([-86.91, -172.99])
+    """Two planes, 20 and 30 GHz. Palace (data/ref_caged_via_palace.py --NP=2 --gnd=2 --Y=7 --L=7 --air=5): |S11| -11.93 /
+    -11.17 dB, S21 phase -177.29 / 95.20 deg, less its phase error on a straight line of the same feeds (-2.93 / -3.49 deg)."""
+    f, ph = [20e9, 30e9], np.array([-174.36, 98.69])
     S = caged(2, f)
-    s11, d = np.abs(S[:, 0, 0]), np.angle(S[:, 1, 0] * np.exp(-1j * np.radians(ph)), deg=True)
-    assert np.all(np.abs(s11 - 10 ** (np.array([-16.35, -12.10]) / 20)) < 0.035)
+    s11, d = 0.5 * np.abs(S[:, 0, 0] + S[:, 1, 1]), np.angle(S[:, 1, 0] * np.exp(-1j * np.radians(ph)), deg=True)
+    assert np.all(np.abs(s11 - 10 ** (np.array([-11.93, -11.17]) / 20)) < [0.008, 0.02])  # cosine shapes only (decision 58): 0.020, 0.036
     assert np.all(np.abs(d) < 1.5)
     assert np.linalg.svd(S, compute_uv=False).max() < 1.003
     monkeypatch.setattr(M, "FRILL_UNEVEN", None)
     S = caged(2, f)
-    assert np.all(np.abs(S[:, 0, 0]) < 0.06)  # Palace 0.152, 0.248
-    assert np.angle(S[1, 1, 0] * np.exp(-1j * np.radians(ph[1])), deg=True) > 10
+    assert np.all(np.abs(S[:, 0, 0]) < 0.06)  # Palace 0.253, 0.276
+    assert np.angle(S[0, 1, 0] * np.exp(-1j * np.radians(ph[0])), deg=True) > 10

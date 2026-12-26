@@ -174,7 +174,7 @@ lay.add_via(2*mm, 0, 0.3*mm, top="top", bottom="gnd", connect=("L2",))  # ground
 - **Antipads (experimental):** `add_via(..., antipad=0.7*mm)` models the
   clearance hole where a via passes a plane (`antipad.py`). The via is
   split at the plane; the hole is closed and carries an axisymmetric
-  aperture field on 4 radial ring functions (4 voltage unknowns). Couplings
+  aperture field on 8 radial ring functions (8 voltage unknowns). Couplings
   to the via current (Ampère), to nearby charges (the plate charge they
   induce inside the hole) and to vertical currents in plate cavities, and
   the rings' capacitance including the radial wave into the cavity, all
@@ -182,9 +182,9 @@ lay.add_via(2*mm, 0, 0.3*mm, top="top", bottom="gnd", connect=("L2",))  # ground
   on a refined FDTD mesh (stitched transition, `Engine/tests/test_antipad.py`,
   15 GHz): 0.7 mm antipad S21 within 2.2°, |S21| within 0.011; hole-size
   effect 0.7 → 0.4 mm −5.4 vs −6.5° in S21 (|S11| 0.37 vs 0.38), 0.7 →
-  1.2 mm +3.6 vs +4.1° (|S11| 0.11 vs 0.05). The part of the field that
+  1.2 mm +3.6 vs +4.1° (|S11| 0.10 vs 0.05). The part of the field that
   varies round the via (cos φ, sin φ, ...), which a trace over a large hole
-  needs, is included (`uneven.py`, decision 58): 16 more unknowns per hole.
+  needs, is included (`uneven.py`, decisions 58 and 59): 20 more unknowns per hole.
   The plane has zero thickness.
 - Validation (`Engine/tests/test_planes.py`): each section equals its own stack to
   1e-12 (kernels) / 1e-6 (S); full-height via = closed-form radial line;

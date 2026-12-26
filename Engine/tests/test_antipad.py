@@ -61,21 +61,18 @@ def test_via_split_and_unknowns():
     assert m0.n_frills == 0 and m0.n_vias == m.n_vias - 1
 
 
-def test_frill_capacitance_converges_and_falls_with_hole_size():
+def test_frill_capacitance_converges_and_falls_with_hole_size(monkeypatch):
     """Barrel-to-plane capacitance (other rings eliminated): converged to a
     few % at 4 rings, smaller for larger holes."""
     out = {}
     for nr in (4, 8):
-        M.FRILL_RINGS = nr
-        try:
-            for ap in (0.4, 0.7, 1.2):
-                sol = Solver(transition(ap * mm), plane_stack(), verbose=False)
-                g = sol.greens(2e9)
-                _, F = FrillModel(sol).blocks(g, g.omega)
-                C = (F / (1j * g.omega)).real
-                out[nr, ap] = C[0, 0] - C[0, 1:] @ np.linalg.solve(C[1:, 1:], C[1:, 0])
-        finally:
-            M.FRILL_RINGS = 4
+        monkeypatch.setattr(M, "FRILL_RINGS", nr)
+        for ap in (0.4, 0.7, 1.2):
+            sol = Solver(transition(ap * mm), plane_stack(), verbose=False)
+            g = sol.greens(2e9)
+            _, F = FrillModel(sol).blocks(g, g.omega)
+            C = (F / (1j * g.omega)).real
+            out[nr, ap] = C[0, 0] - C[0, 1:] @ np.linalg.solve(C[1:, 1:], C[1:, 0])
     for ap in (0.4, 0.7, 1.2):
         assert out[4, ap] == pytest.approx(out[8, ap], rel=0.05)
     assert out[8, 0.4] > out[8, 0.7] > out[8, 1.2] > 0

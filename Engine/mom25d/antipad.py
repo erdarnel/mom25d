@@ -29,7 +29,7 @@ With Z = -<f, E(J)> the current rows read Z I - C V = e; negating the
 frill rows keeps the system symmetric: [[Z, -C], [-C^T, -jw C_ff]].
 
 One ring function (the coax-like profile) is only right while b - a is
-small next to the distance to other conductors; the default 4 rings let the
+small next to the distance to other conductors; the default 8 rings let the
 aperture field take its own shape. The plane has zero thickness (as in
 the openEMS references): the gap capacitance then grows only like
 ln(1/gap) as b -> a, so even a 2 um clearance does not short the via to
@@ -240,6 +240,15 @@ class FrillModel:
             ws.append(w2.astype(complex))
         return np.concatenate(ks), np.concatenate(ws)
 
+    def ring_spectra(self, kr, nodes):
+        """ring_spectrum of all rings (nr, K), kept for the frequency: equal openings and equal sections share them (the Struve
+        functions in them were most of the time of a via through many planes)."""
+        key = (kr.size, hash(kr.tobytes()), tuple(nodes))
+        if key not in self._spectra:
+            bes = {}
+            self._spectra[key] = np.stack([ring_spectrum(j, kr, nodes, bes) for j in range(len(nodes) - 1)])
+        return self._spectra[key]
+
     def blocks(self, greens, omega):
         """C (N_J x nf) and F = jw C_ff (nf x nf) at one frequency."""
         sol, st, m = self.solver, self.solver.stack, self.solver.mesh
@@ -254,7 +263,7 @@ class FrillModel:
         qp = quad_points(m.verts, TRI7_BARY)
         qw = TRI7_W[None, :] * m.area[:, None]
         cen = m.centroid
-        cache = {}
+        cache, self._spectra = {}, {}
         for k, fr in enumerate(self.frills):
             o, nr, nodes = self.offset[k], fr["nr"], self.nodes[k]
             xy = np.asarray(fr["xy"])
@@ -266,12 +275,8 @@ class FrillModel:
                     cache[s, sd] = (kr, wk, yin, ytr)
                 kr, wk, yin, ytr = cache[s, sd]
 
-                def spectra(l, s=s, sd=sd, kr=kr):  # ring transforms of frill l on this side's path
-                    if (l, s, sd) not in cache:
-                        bes = {}
-                        cache[l, s, sd] = np.stack([ring_spectrum(j, kr, self.nodes[l], bes)
-                                                    for j in range(self.frills[l]["nr"])])
-                    return cache[l, s, sd]
+                def spectra(l, kr=kr):  # ring transforms of frill l on this side's path
+                    return self.ring_spectra(kr, self.nodes[l])
                 wt = spectra(k)  # (nr, K)
                 Ys = EPS0 * kr**2 * yin
                 for l2, fr2 in enumerate(self.frills):

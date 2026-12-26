@@ -21,8 +21,8 @@ import numpy as np
 
 _DIRS = {"+x": (1, 0), "-x": (-1, 0), "+y": (0, 1), "-y": (0, -1)}
 SOURCES = ("auto", "sheet", "delta")  # how a lumped component or gap port drives its bridge (Layout.add_lumped)
-FRILL_RINGS = 4  # radial potential basis functions per antipad (antipad.py)
-FRILL_UNEVEN = (2, 2, 2)  # uneven field in an antipad (uneven.py): highest cos/sin(m phi), radial shapes "e", "h"; None: off
+FRILL_RINGS = 8  # radial potential basis functions per antipad (antipad.py)
+FRILL_UNEVEN = (2, 1, 4)  # uneven field in an antipad (uneven.py): highest cos/sin(m phi), radial shapes "e", "h"; None: off
 
 
 @dataclass
@@ -1056,8 +1056,8 @@ class Mesh:
         vias="auto" (n = 4, on this mesh object; whole_vias keeps the vias as drawn). n = 4 is converged on a
         fine mesh and within 8 % of it with cells as large as the drill; more filaments need cells below drill / 6.
         At an antipad the filaments share one frill of the barrel's radius: the barrel is one conductor, so they have the
-        same voltage to the plane and only their total current must continue. Not for via ports. Call it before making
-        the Solver. which: bool per via, those to split (default all)."""
+        same voltage to the plane and only their total current must continue; |S11| of a caged via is then worse than with one filament (decision 59),
+        which vias="auto" keeps there. Not for via ports. Call it before making the Solver. which: bool per via, those to split (default all)."""
         which = [True] * len(self.vias) if which is None else list(which)
         if n < 3:
             raise ValueError("split_barrels needs at least 3 filaments")

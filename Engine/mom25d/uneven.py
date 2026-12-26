@@ -7,7 +7,11 @@ Palace -16 dB, S21 phase 7 deg ahead). This module adds that part with a few smo
 m = 1 .. M, t = (r - a) / (b - a):
 
     "e":  E = -grad[R(r) c],    R = t sqrt(1 - t) cos(j pi t)      (0 at both rims, edge singularity at the plate)
-    "h":  E = z x grad[Q(r) c], Q = cos(j pi t)                    (tangential E 0 at both rims)
+    "h":  E = z x grad[Q(r) c], Q = 1, cos(pi t), then two with Q' ~ t sqrt(1 - t), t^2 sqrt(1 - t), then more cosines
+                                                                   (Q' = tangential E 0 at both rims)
+
+E along the rim of the hole goes to zero like the square root of the distance to it. Cosines (Q' linear there) converge slowly:
+2 / 5 / 18 of them leave 39 / 30 / 26 pH too little inductance in a via through two planes, the four functions above 25 pH (decision 59).
 
 Together they span every tangential field that is short-circuited by the rims, except the axisymmetric one, which FrillModel has.
 
@@ -38,6 +42,19 @@ from .constants import C0, EPS0, MU0
 from .integrals import TRI7_BARY, TRI7_W, quad_points
 
 CUT = 15.0
+
+
+def radial_q(j, t):
+    """Q_j(t) of the "h" shapes, 0 <= t <= 1 (see above)."""
+    t = np.asarray(t, float)
+    if j == 0:
+        return np.ones_like(t)
+    if j in (2, 3):
+        u = np.clip(1 - t, 0, 1)
+        if j == 2:
+            return 4 * (4 / 15 - u ** 1.5 * (2 / 3 - 2 / 5 * u))
+        return 7 * (16 / 105 - u ** 1.5 * (2 / 3 - 4 / 5 * u + 2 / 7 * u ** 2))
+    return np.cos((j if j == 1 else j - 2) * np.pi * t)
 
 
 def shapes(spec):
@@ -93,6 +110,7 @@ class Hole:
 
     def __init__(self, a, b, spec):
         self.a, self.b, self.spec = a, b, spec
+        self.qa, self.qb = (np.array([float(radial_q(j, t)) for j in range(spec[2])]) for t in (0.0, 1.0))  # at the rims
         k = np.arange(0.0, self.KB + 20.0, 0.1) / b
         k[0] = 1e-6 / b
         self.kmax = self.KB / b
@@ -108,14 +126,14 @@ class Hole:
         r = a + (b - a) * t
         w = w * 2 * s * (b - a) * r
         J = np.concatenate([_bessel(m, np.multiply.outer(q, r)) @ np.stack(
-            [w * t * s * np.cos(j * np.pi * t) for j in range(nr)] + [w * np.cos(j * np.pi * t) for j in range(nq)], 1)
+            [w * t * s * np.cos(j * np.pi * t) for j in range(nr)] + [w * radial_q(j, t) for j in range(nq)], 1)
             for q in np.array_split(k, len(k) // 500 + 1)]).T
         ka, kb = k * a, k * b
-        end = lambda j: (-1.0) ** j  # Q(b); Q(a) = 1
+        qa, qb = self.qa, self.qb
         Ja, Jb = _bessel(m, ka), _bessel(m, kb)
         Da, Db = jvp(m, ka), jvp(m, kb)
-        P = [(end(j) * Jb - Ja) / k ** 2 for j in range(nq)]
-        X = [J[nr + j] + (b * end(j) * Db - a * Da) / k for j in range(nq)]
+        P = [(qb[j] * Jb - qa[j] * Ja) / k ** 2 for j in range(nq)]
+        X = [J[nr + j] + (b * qb[j] * Db - a * qa[j] * Da) / k for j in range(nq)]
         return np.stack([*J[:nr], *P, *X])
 
     def transforms(self, m, kr):
@@ -134,7 +152,7 @@ class Hole:
         ra = (np.minimum(r, a) / np.maximum(r, a)) ** m / (2 * m)
         rb = (np.minimum(r, b) / np.maximum(r, b)) ** m / (2 * m)
         return np.stack([t * np.sqrt(1 - t) * np.cos(j * np.pi * t) for j in range(nr)]
-                        + [(-1.0) ** j * rb - ra for j in range(nq)])
+                        + [self.qb[j] * rb - self.qa[j] * ra for j in range(nq)])
 
 
 class UnevenField:
@@ -187,8 +205,6 @@ class UnevenField:
 
     def blocks(self, greens, omega, C, F):
         """Adds the columns of C (nb + nv, nf) and the rows and columns of F (nf, nf)."""
-        from .antipad import ring_spectrum
-
         fm, k0 = self.fm, omega / C0
         self._sides, rings, self_done = {}, {}, {}
         for k in range(len(fm.frills)):
@@ -230,8 +246,7 @@ class UnevenField:
                         if d > 0:  # rings of the other antipad
                             rk = (id(self.hole[l]), s, sd)
                             if rk not in rings:
-                                bes = {}
-                                rings[rk] = [ring_spectrum(j, kr, fm.nodes[l], bes) / (2 * np.pi) for j in range(fr2["nr"])]
+                                rings[rk] = fm.ring_spectra(kr, fm.nodes[l]) / (2 * np.pi)
                             R = np.array([[(KP * _angle(p[0], p[2], 0, _trig(0, False), kr, d, th) * T1[p[0]][p[1]] * w).sum()
                                            for w in rings[rk]] for p in self.P])
                         self_done[key] = B, R
