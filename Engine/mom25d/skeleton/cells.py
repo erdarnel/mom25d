@@ -42,6 +42,7 @@ UM = 1e6  # micrometres per metre
 IMAGE_RANGE = 0.25  # images are integrated in closed form if they are closer than this part of the longer cell
 FILM = 8.0  # cells longer than this times the distance to another metal are integrated with more points
 MOST_DIVISIONS = 4  # times the triangles of such cells are divided into four
+DIVISIONS_BESIDE = 2  # the same for near cells that do not touch
 
 # The simplest of numba's threading layers ends the process if two Python threads use it at the same time.
 _NUMBA_THREADS = threading.Lock()
@@ -877,6 +878,9 @@ class Cells:
                                              np.maximum(thinnest[target], thinnest[near_idx]), np.inf))
         ratio = np.maximum(self.size[target], self.size[near_idx]) / gap
         divisions = np.ceil(np.log(np.maximum(ratio, 1e-9) / FILM) / np.log(3))
+        # so do all other near pairs of cells at a film: the potentials of the two planes differ by film / plate only
+        at_film = np.isfinite(thinnest)
+        divisions = np.where(at_film[target] & at_film[near_idx], np.maximum(divisions, DIVISIONS_BESIDE), divisions)
         for k in range(1, MOST_DIVISIONS + 1):
             which = (divisions == k) if k < MOST_DIVISIONS else (divisions >= k)
             if which.any():

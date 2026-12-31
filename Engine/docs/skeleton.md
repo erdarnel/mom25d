@@ -124,15 +124,14 @@ change. If two metals, or a metal and the ideal ground, are
 much closer to each other than the cells are long, the dense solver needs finer
 cells: its quadrature misses the peak of the field there.
 
-**Thin films.** Capacitors with films of 50 nm to 500 nm work with the default
-mesh if the larger plate extends beyond the smaller one by several micrometres:
-C is within 2 % of that on a fine mesh. With a small margin the mesh matters.
-The cells of the larger plate do not end at the edge of the smaller one, and C
-comes out too small. With a film of 40 nm and a margin of 0.6 um it is 4 % below
-the plate formula for 20 x 20 um and 18 % for 10 x 10 um. A mesh with
-`edge=0.3*um, cell=1.5*um, largest=2*um` reduces the latter to 3 %. The same
-happens where two conductors overlap on a few micrometres at a distance below
-1 um.
+**Thin films.** Where two metals are closer to each other than `cell` / 16
+(0.5 um with the default mesh), the outline of each becomes a line in the mesh of
+the other one. Capacitors with films of 40 nm to 400 nm, plates of 10 um to
+60 um and any margin of the larger plate are then within 2.5 % of a 2-D
+reference on the default mesh. A port line adds a little metal beside a plate:
+0.4 um^2 for a port 4 um long. At distances above `cell` / 16 the mesh takes no
+notice of the other metal: at 0.8 um C is 3 % too small for 10 x 10 um. Smaller
+cells help.
 
 ## Speed
 

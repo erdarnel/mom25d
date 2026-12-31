@@ -1385,6 +1385,12 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     - Found with it: `DROP` was relative to the largest entry, those of the vias, 2000 x the metal's: |dS| up to 7e-4 at a resonance, in filled frequencies too. Now relative to each kind.
 
 
+101. **Two metals across a thin film, chip solver** (2026-12-31; `groundmesh.film_plan`, `Structure._films`, `_widening`, `_setback`, `Cells._film_pairs`; tests `test_plate_capacitor`, `test_film_outline_in_the_mesh`). Three errors, found with a 2-D panel reference (C = area / film + perimeter x c_edge; c_edge 2.1-3.4 eps).
+    - Mesh: a cell of the larger plate that lies partly below the smaller one has one charge density, so the film's charge cannot end at the outline: C 0.33 of the plate formula instead of 1.06 (10 x 10 um, 40 nm, margin 3 um). Crossing 8 and 10 um lines 0.2 um apart: |dS| to a fine mesh 0.39 at 100 GHz.
+      The outline is now a mesh line (the ground plane's plan with an exact split), 0.0004-0.015. 419 random pairs of shapes and 300 ground planes: no fallback mesh.
+    - Side wall: `SETBACK` x spacing (0.22 um for 1 um metal) on the sheet at the film adds area to the film: C +4 to +10 %. `_setback` is a fit to thick bars in 2-D; between 1 and 3 spacings it goes over to SETBACK. From 2-D the smaller value would be right at any distance with two sheets (now C 2-4 % high for a 4 x 1 um
+      line at 1-4 um); left alone, it changes all chip results.
+    - Quadrature: near pairs that do not touch need 2 divisions as well: -8.5 -> +0.7 % at 60 x 60 um. The potentials of the two planes differ by film / plate only.
 ## Validation baseline (keep these numbers when changing things)
 
 - εr=1 slab vs images: < 1e-6 (relative to 1/4πR), 1–30 GHz.

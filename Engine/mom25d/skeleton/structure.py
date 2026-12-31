@@ -60,6 +60,8 @@ from .solver import PortSource, SkeletonSolver
 UM = 1e-6
 
 SETBACK = np.log(2) / np.pi  # side wall of a stack of sheets: set back by this fraction of their spacing
+CLOSE = 1.0, 3.0  # nearer to another metal than 1 x the spacing the side wall adds less, beyond 3 x nothing changes
+FILM = 1 / 16  # a film thinner than this times `cell`: the mesh of each metal gets the outline of the other one
 SAME_HEIGHT = 2e-9  # [m] layer boundaries closer than this are one
 
 # all in um
@@ -209,6 +211,18 @@ def _clean(polygons):
     joined = unary_union([p.buffer(0) for p in polygons])
     half = SMALLEST_GAP / 2
     return joined.buffer(half, join_style=2).buffer(-half, join_style=2).simplify(0.02)
+
+
+def _setback(gap, spacing):
+    """Widening of a sheet that faces another metal at the distance `gap`, by the spacing to its next sheet.
+
+    The charge of the side wall next to the film is little against that of the film, so SETBACK would add far too much
+    area (10 % of C for a line 4 um wide, 1 um thick, on 0.04 um). Fit to thick bars in 2-D, 2 and 4 sheets.
+    """
+    ratio = gap / spacing
+    near = 0.06 * ratio / (ratio + 0.06)
+    far = np.clip((ratio - CLOSE[0]) / (CLOSE[1] - CLOSE[0]), 0, 1)
+    return (near + (SETBACK - near) * far) * spacing
 
 
 def _outward(nodes, tris):
@@ -578,6 +592,7 @@ class Structure:
         rows = self._port_barrels(shapes, barrels)
         resistance = self._field_barrels(shapes, barrels)
         signal = unary_union([shapes[metal.name] for metal in metals if not metal.ground])
+        films = self._films(metals, shapes, cell)
 
         layout = Layout()
         via_number = {}
@@ -595,7 +610,8 @@ class Structure:
             ends = [(b.x, b.y, b.drill) for b in barrels if metal.name in (b.upper, b.lower)]
             size = ground_cell if metal.ground and ground_cell else cell
             xy, tri, number = quad_mesh(shapes[metal.name], ends, edge=edge / UM, cell=size / UM,
-                                        largest=largest / UM, aspect=aspect, ground=metal.ground, signal=signal)
+                                        largest=largest / UM, aspect=aspect, ground=metal.ground, signal=signal,
+                                        film=films.get(metal.name))
             number = np.unique(number, return_inverse=True)[1].ravel()
             longest = np.linalg.norm(xy[tri] - xy[np.roll(tri, 1, 1)], axis=2).max()
             if longest > 3 * max(largest / UM, size / UM):
@@ -603,8 +619,8 @@ class Structure:
                               "mesher puts few points into metal that is hundreds of micrometres wide. If it carries "
                               "the return current of other metals, mesh it with ground=True", stacklevel=2)
             shift = _outward(xy, tri)
-            for name, widening, t in zip(metal.levels, metal.widening, metal.thicknesses):
-                wide = xy * UM + widening * shift
+            for name, widening, t in zip(metal.levels, self._widening(metal, metals, shapes, xy), metal.thicknesses):
+                wide = xy * UM + widening[:, None] * shift
                 thickness.append(t * _area(xy * UM, tri) / _area(wide, tri))
                 cells.append(number + (cells[-1].max() + 1 if cells else 0))
                 tris.append(tri + sum(map(len, nodes)))
@@ -633,6 +649,37 @@ class Structure:
         mesh.sources = [self._source(mesh, port, row, barrels, via_number) for port, row in zip(self.ports, rows)]
         mesh.signature = self._signature()
         return mesh
+
+    def _films(self, metals, shapes, cell):
+        """{metal: the metals that face it across a film much thinner than the cells}, as one shape."""
+        films = {}
+        for metal in metals:
+            for other in metals:
+                gap = max(metal.z - other.z - other.t, other.z - metal.z - metal.t)
+                if SAME_HEIGHT < gap < FILM * cell:
+                    common = shapes[metal.name].intersection(shapes[other.name])
+                    if not common.buffer(-2 * gap / UM).is_empty:
+                        films[metal.name] = films.get(metal.name, Polygon()).union(shapes[other.name])
+        return films
+
+    def _widening(self, metal, metals, shapes, xy):
+        """(sheets, nodes) distance by which the outline moves outwards at each node (`Metal.widening`), less on the
+        lowest and highest sheet where another metal is close."""
+        wide = np.repeat(metal.widening[:, None], len(xy), 1)
+        if metal.sheets == 1:
+            return wide
+        places = shapely.points(xy)
+        for sheet, beside, sign in ((0, 1, -1), (-1, -2, 1)):
+            spacing = abs(metal.heights[sheet] - metal.heights[beside])
+            facing = [(sign * (z - metal.heights[sheet]), shapes[other.name]) for other in metals if other is not metal
+                      for z in other.heights]
+            if self.bottom == "gnd" and sign < 0:
+                facing.append((metal.heights[0], None))
+            for gap, shape in facing:
+                if 0 < gap < CLOSE[1] * spacing:
+                    near = True if shape is None else shapely.distance(places, shape) < SETBACK * spacing / UM
+                    wide[sheet] = np.where(near, np.minimum(wide[sheet], _setback(gap, spacing)), wide[sheet])
+        return wide
 
     def _source(self, mesh, port, row, barrels, via_number):
         """PortSource of a port from the numbers of its barrels."""

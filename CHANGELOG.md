@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Fixed, results change: `mom25d.skeleton`, two metals close above each other** (decision 101). On the default mesh a capacitor with a thin film came out far too small (10 x 10 um, film 40 nm, lower plate 3 um larger: 0.33 of the plate formula instead of 1.06), crossing or
+  overlapping lines too, without a warning. The outline of each metal is now a line in the mesh of the other one where they are closer than `cell` / 16 (0.5 um by default). Films of 0.04-0.4 um: C within 2.5 % on the default mesh. Structures without such metals: same mesh,
+  but where a metal is nearer to another one than 3 times the spacing of its sheets, C falls by up to some per cent (it was too large there).
+
 ## 0.3.0 — 2026-12-31
 
 **Results change against 0.2.0 for nearly every model**, most of all with vias, plane openings, copper loss (`sigma=`) or ports inside the layout. Solve again

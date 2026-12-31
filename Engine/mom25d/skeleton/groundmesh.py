@@ -42,8 +42,23 @@ def ground_plan(polygon, vias, options):
     `quadmesh.mesh_options`, with the union of the signal metals in `options.signal`.
     Returns the plan and the region beside the signals (None if the signals cover the whole plane).
     """
-    first_line = options.ground_line
-    below, beside = _split_plane(polygon, options)
+    return _plan(polygon, vias, options, options.signal, options.ground_line, _split_plane(polygon, options))
+
+
+def film_plan(polygon, vias, options):
+    """Plan of a conductor that faces other metal, `options.film`, across a thin film.
+
+    The charge of the film ends within a film thickness of the outline of the other metal. A cell that lies
+    only partly below it would carry the same charge everywhere, and the capacitance would come out far too
+    small. So that outline divides the conductor, as that of the signals divides a ground plane, but exactly,
+    and all edges of the conductor keep their narrow cells. Returns the same as `ground_plan`.
+    """
+    return _plan(polygon, vias, options, options.film, options.edge, _split_at_film(polygon, options.film), True)
+
+
+def _plan(polygon, vias, options, signal, first_line, pieces, film=False):
+    """Plan of a plane divided into the `pieces` (below, beside) the metal `signal`."""
+    below, beside = pieces
     plan = LadderPlan(options.growth)
     plan.longest_outside = 5.0 * options.cell
     plan.merge_distance = 0.3 * first_line
@@ -55,15 +70,16 @@ def ground_plan(polygon, vias, options):
 
     def signal_distance(places):
         """Distance from places in the plane to the signals as seen from above, 0 below them."""
-        return shapely.distance(shapely.points(places), options.signal)
+        return shapely.distance(shapely.points(places), signal)
 
     plan.edge_cell = np.full(len(plan.length), first_line)
     plan.size_field = lambda places: np.maximum(2 * first_line, 3 * signal_distance(places))
     build_ladders(plan, vias, options, end_length=2 * first_line)
-    _divide_border(plan, signal_distance, options)
+    _divide_border(plan, signal_distance, options, film)
     region = shapely.union_all(beside) if beside else None
-    set_depths(plan, _depth_law(plan, signal_distance, first_line), options.core, options.largest,
-               _free_places(region))
+    law = _depth_law(plan, signal_distance, first_line)
+    set_depths(plan, _film_law(plan, law, options.edge) if film else law, options.core,
+               options.core if film else options.largest, _free_places(region))
     return plan, region
 
 
@@ -71,8 +87,11 @@ def ground_plan(polygon, vias, options):
 def _split_plane(polygon, options):
     """Divide a plane into the pieces below and the pieces beside the signals.
 
-    Slivers narrower than 0.6 um (below) or 0.8 um (beside) go to the neighbouring piece.
+    Slivers narrower than 0.6 um (below) or 0.8 um (beside) go to the neighbouring piece. With a signal beyond a thin
+    film its outline has to be exact, see `film_plan`.
     """
+    if options.film is not None:
+        return _split_at_film(polygon, options.signal)
     reach = 0.3 * options.cell
     outline = options.signal.buffer(reach, **MITRE).buffer(-reach, **MITRE).simplify(0.05)
     # where the outline almost follows the border of the plane, use the border itself
@@ -87,6 +106,16 @@ def _split_plane(polygon, options):
     below = parts(below)
     beside = [part for part in parts(beside) if part.area > 0.02]
     return below, beside if below or beside else [polygon]
+
+
+def _split_at_film(polygon, film):
+    """Divide a conductor at the outline of the metal that faces it. An outline that runs closer than 0.1 um to an
+    edge of the conductor is taken as that edge."""
+    film = shapely.snap(film, polygon, 0.05).buffer(0)
+    beside = _without_slivers(polygon.difference(film), 0.05, polygon)
+    below = _large_parts(shapely.difference(polygon, beside, grid_size=1e-3), 0.02)
+    beside = shapely.difference(polygon, below, grid_size=1e-3) if not below.is_empty else polygon
+    return parts(below), [part for part in parts(beside) if part.area > 1e-3]
 
 
 def _large_parts(geometry, area=1e-6):
@@ -221,8 +250,8 @@ def _join_twins(plan):
 
 
 # ---------------------------------------------------------------- nodes beside the signals
-def _divide_border(plan, signal_distance, options):
-    """Nodes on the border of the plane; near a signal they send a rung into the plane."""
+def _divide_border(plan, signal_distance, options, everywhere=False):
+    """Nodes on the border of the plane; near a signal, or everywhere, they send a rung into the plane."""
     for i in np.argsort(plan.length, kind="stable"):
         if plan.kind[i] != BORDER:
             continue
@@ -233,7 +262,7 @@ def _divide_border(plan, signal_distance, options):
             if abs(plan.nearest_node(i, place).place - place) < 0.5:
                 continue
             node = plan.add_node(i, place)
-            if signal_distance(plan.position(node.point)) < 2 * plan.longest_outside:
+            if everywhere or signal_distance(plan.position(node.point)) < 2 * plan.longest_outside:
                 plan.cast(node, False, options.largest)
                 plan.cast_waiting(options.length)
 
@@ -268,6 +297,17 @@ def _depth_law(plan, signal_distance, first_line):
         return [line for line in lines if line < 0.42 * width]
 
     return law
+
+
+def _film_law(plan, law, edge):
+    """`law` of a ground plane, but with a narrow cell along all edges of the metal itself."""
+    def film_law(node, width, opposite):
+        """Also below the other metal, where an edge of the conductor is an edge of that part."""
+        if plan.kind[node.edge] == BORDER or plan.has_ladder[node.edge] and node.edge not in plan.twin:
+            return [min(edge, width / 3)] if width > 2 * edge else []
+        return law(node, width, opposite)
+
+    return film_law
 
 
 def _free_places(region):

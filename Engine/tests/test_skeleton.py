@@ -444,11 +444,10 @@ def test_close_to_ground(gap):
     assert capacitance(chip) == pytest.approx(4.1 * EPS0 * plate(gap), rel=0.02)
 
 
-@pytest.mark.parametrize("film, margin, tolerance", [(0.05 * um, 5, 0.02), (0.2 * um, 5, 0.02), (0.04 * um, 0.6, 0.07)])
+@pytest.mark.parametrize("film, margin, tolerance", [(0.05 * um, 5, 0.02), (0.2 * um, 5, 0.02), (0.04 * um, 0.6, 0.02)])
 def test_thin_film(film, margin, tolerance):
     """Two metals with a thin film of another permittivity between them: many images at small distances, and cells of
-    the two plates that do not lie on top of each other. With a narrow margin the cells of the larger plate reach
-    beyond the edge of the smaller one, which costs a few per cent."""
+    the two plates that do not lie on top of each other."""
     chip = Structure([Slab(5 * um, 4.1), Slab(film, 7.0), Slab(10 * um, 4.1)])
     chip.add_metal("low", 4.5 * um, 0.5 * um, SIGMA)
     chip.add_metal("high", 5 * um + film, 0.5 * um, SIGMA)
@@ -457,6 +456,37 @@ def test_thin_film(film, margin, tolerance):
     chip.add_port("P1", "high", "low", line=across(0, 5, 15))
     fringe = plate(film, 20 * um, 30 * um) - 600 * um**2 / film  # partly in the other dielectric
     assert capacitance(chip) == pytest.approx(EPS0 * (7 * 600 * um**2 / film + 5.5 * fringe), rel=tolerance)
+
+
+@pytest.mark.parametrize("side, film, margin, edge_charge", [
+    (10, 0.04, 0.3, 2.93), (10, 0.04, 3, 3.44), (30, 0.04, 3, 3.44), (10, 0.15, 3, 2.63), (30, 0.4, 3, 2.07)])
+def test_plate_capacitor(side, film, margin, edge_charge):
+    """Plates 1 um thick, the lower one larger: the outline of the upper one has to be a line of the lower mesh, and
+    the sheet at the film must not be widened for a side wall. edge_charge: C beyond side^2 / film per length of the
+    edge and permittivity, from panels in 2-D."""
+    chip = Structure([Slab(300 * um, 4.1)])
+    chip.add_metal("low", 150 * um, 1 * um, SIGMA)
+    chip.add_metal("high", (151 + film) * um, 1 * um, SIGMA)
+    chip.add_polygon("low", box(-margin, -margin, side + margin, side + margin))
+    chip.add_polygon("high", box(0, 0, side, side))
+    chip.add_port("P1", "high", "low", line=across(0, 0.3 * side, 0.7 * side))
+    expected = 4.1 * EPS0 * um * (side**2 / film + 4 * side * edge_charge)
+    assert capacitance(chip) == pytest.approx(expected, rel=0.035)
+
+
+def test_film_outline_in_the_mesh():
+    """The outline of a plate above a long line is made of mesh edges, whatever its shape; the line stays whole."""
+    line = shapely.box(0, 0, 120, 12)
+    for plate_ in (shapely.box(30, 2, 45, 10), shapely.box(100, -3, 130, 7), shapely.Point(60, 6).buffer(4),
+                   shapely.box(20, 1, 30, 11) | shapely.box(70, 1, 80, 11), shapely.box(50, -20, 58, 30)):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            nodes, tris, _ = quad_mesh(line, film=plate_)
+        corners = nodes[tris]
+        area = shapely.area(shapely.polygons(corners))
+        assert area.sum() == pytest.approx(line.area, rel=2e-3)
+        inside = shapely.area(shapely.intersection(shapely.polygons(corners), plate_)) / area
+        assert (area * np.minimum(inside, 1 - inside)).sum() < 0.01 * plate_.area
 
 
 # ---------------------------------------------------------------- ports, low frequencies, sweeps

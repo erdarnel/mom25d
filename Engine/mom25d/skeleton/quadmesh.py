@@ -46,7 +46,7 @@ from scipy.sparse.csgraph import connected_components
 from shapely.geometry import Point, Polygon
 
 from . import delaunay
-from .groundmesh import MITRE, cut_long_lines, divide_lines, far_points, ground_plan
+from .groundmesh import MITRE, cut_long_lines, divide_lines, far_points, film_plan, ground_plan
 from .ladders import area_error, clean_rings, conductor_plan, parts, plan_segments, rings
 
 # Defaults that rarely need a change; 0 stands for the value in brackets.
@@ -68,7 +68,7 @@ MANY_PAIRS = 10000  # above this number of possible pairs the matching is found 
 
 
 def quad_mesh(polygon, vias=(), edge=0.3, cell=8.0, largest=20.0, aspect=30.0, ground=False, signal=None,
-              **tuning):
+              film=None, **tuning):
     """Mesh one metal level with quadrilaterals and a few triangles.
 
     polygon: shapely Polygon or MultiPolygon in um.
@@ -79,6 +79,8 @@ def quad_mesh(polygon, vias=(), edge=0.3, cell=8.0, largest=20.0, aspect=30.0, g
     aspect: largest ratio of the cell length to the width of the conductor.
     ground: mesh the metal as a ground plane under `signal`, the union of the signal metals. Without
         `signal` it is meshed like a conductor.
+    film: metal that faces this level across a film much thinner than the cells; its outline becomes a
+        line of the mesh.
     tuning: replaces values of `TUNING`.
 
     Returns the nodes (n, 2) in um, the triangles (m, 3) and the cell number of every triangle (m,): two
@@ -87,6 +89,7 @@ def quad_mesh(polygon, vias=(), edge=0.3, cell=8.0, largest=20.0, aspect=30.0, g
     fallback mesh and raises ValueError if that is not valid either.
     """
     options = mesh_options(edge, cell, largest, aspect, signal if ground else None, tuning)
+    options.film = film
     if not polygon.is_valid:  # metal that overlaps, touches along a side or crosses itself
         polygon = shapely.union_all(shapely.make_valid(shapely.get_parts(polygon)))
     pieces = [_without_dust(piece) for piece in parts(polygon)]
@@ -136,6 +139,15 @@ def _without_dust(polygon):
 
 def _mesh_piece(polygon, vias, options, level_edges):
     """Checked mesh of a single polygon: points, triangles and the segments meant as cell borders."""
+    if options.film is not None and options.signal is None and polygon.buffer(-0.05).intersects(shapely.boundary(options.film)):
+        try:
+            points, triangles, lines = _planned_mesh(polygon, vias, options, level_edges, True)
+            if not find_fault(polygon, points, triangles):
+                return points, triangles, lines
+        except Exception:  # then without the outline of the other metal
+            pass
+        warnings.warn("quad_mesh: no mesh with the outline of the metal beyond a thin film; the capacitance between "
+                      "the two can be far too small, use small cells", RuntimeWarning, stacklevel=3)
     try:
         points, triangles, lines = _planned_mesh(polygon, vias, options, level_edges)
         fault = find_fault(polygon, points, triangles)
@@ -162,13 +174,14 @@ def _mesh_piece(polygon, vias, options, level_edges):
     raise ValueError(f"quad_mesh: no valid mesh for the {where}: {fault}")
 
 
-def _planned_mesh(polygon, vias, options, level_edges):
-    """Mesh from the plan of a conductor or, if the options hold a signal, of a ground plane."""
-    if options.signal is None:
+def _planned_mesh(polygon, vias, options, level_edges, film=False):
+    """Mesh from the plan of a conductor, of one beside a thin film, or, if the options hold a signal, of a ground
+    plane."""
+    if options.signal is None and not film:
         points, segments = plan_segments(conductor_plan(polygon, vias, options, level_edges))
         extra = np.zeros((0, 2))
     else:
-        plan, region = ground_plan(polygon, vias, options)
+        plan, region = (film_plan if film else ground_plan)(polygon, vias, options)
         points, segments = cut_long_lines(*plan_segments(plan), options.largest)
         extra = far_points(region, points, options.largest)
     middle = shapely.points(points[segments].mean(1))
