@@ -179,13 +179,12 @@ class BoxedGreens:
         s, li, lj = sub
         single = not hasattr(s, "kk")  # GroundedSlabGreens
         kk = np.array([s.k1]) if single else s.kk
-        height = 2 * s.h if single else s.zl[li] + s.zl[lj]
         zs = s.zs_ground
 
         def spec(kr):
             G = np.array(s.spectral(kr)) if single else np.stack([q[li, lj] for q in s.spectral(kr)])
-            if zs:  # ground-plane loss: the transform of the open kernels' spatial term
-                G[0] = G[0] + zs / (1j * s.omega * MU0) * np.exp(-kr * height)
+            if zs:  # loss of floor and cover: the transform of the open kernels' spatial term
+                G[0] = G[0] + zs / (1j * s.omega * MU0) * (np.exp(-kr * 2 * s.h) if single else s.plane_loss_spectral(li, lj, kr))
             return G
 
         kp = max(np.abs(kk).max(), s.k0)

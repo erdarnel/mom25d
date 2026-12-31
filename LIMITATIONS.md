@@ -51,7 +51,7 @@ result assumes anyway (infinite layers, PEC ground, sheet copper, ...) is in [AS
 | **Box with an open top** (`top="air"`): walls of endless height | Another solver ends its box at a finite height with 377 ohm: weak couplings differ by several dB above the first waveguide cut-off of the box | Compare with `top="pec"` in both |
 | **Coupling across a paddle grounded by a few vias** (amplifier footprint on a thin laminate, ports at the chip pins) with `vias="quasi-static"`, the default before D53 | Coupling between the ports 10 dB and more above Palace and openEMS, S not passive. Feed length, mesh, bridge width and port type make no difference | Rerun older results with the default vias (full-wave; since D60 and D76 also with thick metal and in a shielding box). After that the mesh decides: weak couplings (below about -50 dB) need finer cells round the paddle and `mesh.split_barrels(8)`; refine until they stop moving |
 | **Vias in a box**: the published curve (arXiv:2605.18492 Fig. 10) is not reproduced | S21 at 1 GHz -35 dB, paper -57 dB | openEMS of the same geometry agrees with mom25d (S21 1.0 dB rms, 1.8 dB max, 1-4 GHz; `Models/boxed_filter/crosscheck`), not with the paper |
-| Side walls, cover and floor losses: only the floor's (`ground_loss`) | Q of box modes too high | — |
+| Losses of the box: floor and cover (`ground_loss`, both with the stack's `sigma`), not the side walls | Q of box modes too high | — |
 | Dense solver, no antipads / plane openings / thick metal | NotImplementedError | — |
 | Fills reused between frequencies (D65, D83) only with a closed top and without inner planes, quasi-static vias or `f_ref` | Every frequency filled: slower, same result | `sweep(adaptive=1e-3)` |
 | Fills reused, lossless box (D83) | Very sharp resonances sit up to 2e-5 of their frequency off: \|dS\| 5e-3 at one frequency on such a flank | Give the dielectrics their loss, or `interp=None` |
@@ -149,9 +149,8 @@ result assumes anyway (infinite layers, PEC ground, sheet copper, ...) is in [AS
 - Roughness (D78) is one factor for both faces of a foil and all levels; via walls are smooth. Dispersion is the wideband Debye model only (no tables).
 - With losses, alpha is fitted freely: de-embedding noise can bias |S21| by 0.2-0.5 % (longer feeds help).
 - Ground-plane loss model valid for k1 h << 1 (D13).
-- **Stripline** (`top="pec"`): the upper plane is lossless and the floor's loss does not know of it. Line and floor together were 6 % below to 14 % above a 2-D
-  solver (both planes); the floor alone is wrong by up to a factor of 6. The same holds for an inner plane (`planes=`) above a line; a plane below a line,
-  inner or ground, has its loss.
+- **Stripline**, loss results before 2026-12-31 (D106): the plane above a line (`top="pec"` or an inner plane) was lossless and the floor's loss did not know of it: line and floor
+  together 6 % below to 14 % above a 2-D solver with both planes. Now the planes come out 2-9 % and the strip 6-15 % above it. `SkeletonSolver` still has the floor's loss only.
 - **Copper loss of strips** (D97): R of a single strip 2-15 % above a 2-D solver (W / h 1 to 10, foils 10-35 um on 0.1-0.25 mm), the most for thick copper on
   a narrow line; coupled lines (0.15 mm, gaps 0.05-0.3 mm, 0.1 mm substrate, 18 um) 0-10 % above, odd and even mode; stripline strips (18-35 um) 6-14 % above, grounded coplanar line with its pours 0-12 % above. `SkeletonSolver`
   on a `Layout` keeps the earlier one-face impedance, so its loss differs from `Solver`'s.

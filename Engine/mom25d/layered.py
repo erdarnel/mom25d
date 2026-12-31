@@ -86,8 +86,8 @@ class Stackup:
                (chips: a plane in a lower metal), ports are internal ports; no
                via, feed line or field map can refer to "gnd"
     sigma, t : conductor conductivity [S/m] (None: PEC) and thickness [m]
-    ground_loss : include the ground plane's conductor loss (in every
-               section the loss of the plane below it; covers are lossless)
+    ground_loss : include the conductor loss of the ground plane, the inner
+               planes and a top="pec" cover, all with sigma and t
     planes   : {name: interface index 1..N-1} solid PEC planes inside the
                stack (inner ground / power planes); vias may end on them
     roughness : of the foils (not of the via walls): Rz [m], taken as the
@@ -480,10 +480,47 @@ class LayeredGreens:
                         f = np.where(R > 0, np.expm1(-1j * k * R) / (4 * np.pi * R), -1j * k / (4 * np.pi))
                     S.append(self.c[m, i, j] * f + RES[m, i, j])
                 if self.zs_ground:
-                    d = self.zl[i] + self.zl[j]
-                    S[0] = S[0] + self.zs_ground / (1j * self.omega * MU0) * d / (2 * np.pi * (rho**2 + d**2) ** 1.5)
+                    S[0] = S[0] + self.zs_ground / (1j * self.omega * MU0) * self.plane_loss(i, j, rho)
                 spl = CubicSpline(rho, np.stack([S[0], S[1]], -1))
                 self._pairs[i, j] = _Pair(dz, *self.c[:, i, j], spl, CubicSpline(rho, S[2]))
+
+    # ------------------------------------------------- loss of the planes
+    def plane_loss(self, i, j, rho):
+        """Int J_i . J_j over the ground plane, and over the metal cover if there is one, for unit currents on levels i and j at the
+        distance rho [1/m^2]: times the surface impedance the loss of the planes (decisions 13, 106).
+
+        The return current in the plane at z = 0 is exp(-k z) of the current above it, between two planes
+        sinh(k (d - z)) / sinh(k d), in the other one sinh(k z) / sinh(k d)."""
+        rho = np.asarray(rho, float)
+
+        def poisson(D):  # of exp(-k D)
+            return D / (2 * np.pi * (rho**2 + D**2) ** 1.5)
+
+        a, b = self.zl[i], self.zl[j]
+        if self.stack.top != "pec":
+            return poisson(a + b)
+        d, out = self.h, np.zeros(rho.shape)
+        for A, B in ((d - a, d - b), (a, b)):
+            for n in range(1, self.LOSS_IMAGES + 1):
+                D = 2 * n * d
+                out += n * (poisson(D - A - B) - poisson(D - A + B) - poisson(D + A - B) + poisson(D + A + B))
+            out += 3 * A * B / (8 * np.pi * d**4 * (self.LOSS_IMAGES + 0.5) ** 2)  # the images left out
+        return np.where(rho < 6 * d, out, 0.0)  # falls as exp(-pi rho / d)
+
+    LOSS_IMAGES = 60
+
+    def plane_loss_spectral(self, i, j, kr):
+        """Transform of plane_loss."""
+        a, b, d = self.zl[i], self.zl[j], self.h
+        if self.stack.top != "pec":
+            return np.exp(-kr * (a + b))
+        k = np.where(np.abs(kr) * d < 1e-6, 1e-6 / d, kr)
+        den = -np.expm1(-2 * k * d)
+
+        def part(A):  # sinh(k A) / sinh(k d)
+            return -np.exp(-k * (d - A)) * np.expm1(-2 * k * A) / den
+
+        return part(d - a) * part(d - b) + part(a) * part(b)
 
     # ----------------------------------------------------------------- public
     def index(self, level):

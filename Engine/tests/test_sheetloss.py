@@ -103,3 +103,30 @@ def test_solver_methods_agree_with_loss():
     st = Stackup([Dielectric(0.1 * mm, 3.0, 0.002)], {"top": 1}, "air", sigma=SIG, t=18e-6)
     S = {k: Solver(m, st, verbose=False, method=k).sweep([10 * GHz], interp=None).S for k in ("dense", "hmatrix", "pfft")}
     assert np.abs(S["dense"] - S["hmatrix"]).max() < 5e-3 and np.abs(S["dense"] - S["pfft"]).max() < 1e-3
+
+
+def test_both_planes_of_a_stripline_have_loss():
+    """0.15 mm strip (18 um) 0.1 mm from one plane and 0.3 mm from the other, 2-D boundary elements: R / Rs of the planes 1082 + 83 1/m. The
+    plane above had none, so upside down the loss came out far too low."""
+    from mom25d.layered import make_greens
+
+    W, t = 0.15 * mm, 0.018 * mm
+    r_planes = {}
+    for name, d in (("up", (0.1, 0.3)), ("down", (0.3, 0.1))):
+        lay = Layout()
+        lay.add_rect(-3 * mm, -W / 2, 3 * mm, W / 2)
+        for n, x in (("1", -1), ("2", 1)):
+            lay.add_port(n, (x * 3 * mm, 0), "-x" if x < 0 else "+x", W, 8 * mm)
+        m = lay.mesh(0.05 * mm, edge_cell=0.02 * mm, kind="tri")
+        r = []
+        for loss in (False, True):
+            st = Stackup([Dielectric(q * mm, 3.0, 0.0) for q in d], {"top": 1}, "pec", sigma=SIG, t=t, ground_loss=loss)
+            s = Solver(m, st, verbose=False, tand_floor=0).sweep([5 * GHz], interp=None)
+            r.append(s.gamma[0, 0].real * 2 * s.z0_line[0, 0].real)
+        r_planes[name] = (r[1] - r[0]) / np.sqrt(np.pi * 5e9 * 4e-7 * np.pi / SIG)
+    assert r_planes["up"] == pytest.approx(r_planes["down"], rel=0.01)
+    assert r_planes["up"] == pytest.approx(1165, rel=0.1)
+    # a cover far away: the ground plane's own term
+    near, far = (make_greens(5e9, Stackup([Dielectric(0.1 * mm, 3.0), Dielectric(20 * mm, 1.0)], {"top": 1}, top), 5 * mm) for top in ("air", "pec"))
+    rho = np.array([0.0, 0.1, 0.5]) * mm
+    assert far.plane_loss(0, 0, rho) == pytest.approx(near.plane_loss(0, 0, rho), rel=1e-2)

@@ -1433,6 +1433,10 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
       stub the scatter is still +-3 % of |S21| at 5 GHz with these cells.
     - Tried: each filament's current spread over neighbouring triangles with its centre on the filament (as `ChipMesh`). Less scatter at the end of a stub, but 6-50 % too little inductance in a narrow line. Dropped.
     - Now the edge band leaves the wall free (its cells get thinner there). With less than 0.25 radii of copper round the hole only the inner ring; the pad's edge is the other. N 617 -> 746 on that board.
+106. **Loss of the plane above a line** (2026-12-31; `LayeredGreens.plane_loss`, `plane_loss_spectral`; test `test_both_planes_of_a_stripline_have_loss`). Decision 13 gave the plane below its loss, as if nothing were above. Between two planes the return current is sinh(k (d - z)) / sinh(k d) of the line's
+    in the lower and sinh(k z) / sinh(k d) in the upper one; the loss kernel is the product of the two levels' factors, summed over both planes. In space a sum of images, 1 / sinh^2 x = 4 sum n exp(-2 n x), the rest beyond 60 of them as a constant; it falls as exp(-pi rho / d).
+    - Planes of the striplines of decision 97, R / Rs at 5 GHz against 2-D: 1270 / 1230, 647 / 636, 1265 / 1165, 634 / 616. Before: 0.3 mm below the far plane and 0.1 mm from the near one above, the near one had none.
+    - Holds for `top="pec"`, every section between inner planes, and the cover of a shielding box. `ground_loss=False` switches all of it off. Vias' own plate currents still have no loss. `SkeletonSolver`: unchanged (floor only).
 
 ## Validation baseline (keep these numbers when changing things)
 
