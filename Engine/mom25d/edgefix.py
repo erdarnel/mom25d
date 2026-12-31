@@ -105,6 +105,8 @@ def grow_edges(nodes, tris, tri_layer, layout=None, tol=0.0, factor=None):
             np.minimum.at(r, i, shapely.distance(shapely.points(P[i]), shapely.intersection(ray[i], S[j])))
             u[w] *= np.minimum(1.0, 0.25 * r / size[w])[:, None]
 
+    for (x, y), r in getattr(layout, "barrel_rims", []):  # the wall of a via goes on above and below: no edge there
+        u[np.hypot(nodes[k, 0] - x, nodes[k, 1] - y) < 1.01 * r] = 0.0
     if layout is not None:
         for p in list(layout.ports) + list(getattr(layout, "lumped", [])):
             s, w = p.local(nodes[k])

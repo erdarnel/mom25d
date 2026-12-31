@@ -262,16 +262,42 @@ def graded_size(fine, fine_cell, max_cell, slope=0.3):
 WALL_POINTS = 16  # corners of the two polygons along the wall of a via that passes an antipad: two per filament of the barrel (decision 67)
 
 
+def _passes_opening(layout, v):
+    """The via runs through an antipad or a meshed opening of a plane, so its barrel is split and needs the rings below."""
+    from shapely.geometry import Point
+
+    return v.has_antipad or any(lo == hi and lo not in v.connect and region.contains(Point(v.xy))
+                                for lo, hi, region, *_ in getattr(layout, "apertures", []))
+
+
 def _wall_rings(v, vias, copper):
-    """Radii of the two polygons between which the current of a split barrel enters the copper; () where they do not fit."""
+    """Radii of the two polygons between which the current of a split barrel enters the copper; () where they do not fit. On a
+    pad with little copper round the hole only the inner one: the edge of the pad is the other."""
     from shapely.geometry import Point
 
     a = 0.5 * v.drill
-    for radii in ((0.87 * a, 1.13 * a), (0.87 * a, a)):
-        if copper.contains(Point(v.xy).buffer(radii[1], quad_segs=16)) and not any(
-                0 < np.hypot(w.xy[0] - v.xy[0], w.xy[1] - v.xy[1]) < 1.3 * (a + 0.5 * w.drill) for w in vias):
-            return radii
-    return ()
+    if not _alone(v, vias):
+        return ()
+    if copper.contains(Point(v.xy).buffer(1.25 * a, quad_segs=16)):
+        return 0.87 * a, 1.13 * a
+    return (0.87 * a,) if copper.contains(Point(v.xy).buffer(0.97 * a, quad_segs=16)) else ()
+
+
+def _alone(v, vias, clear=1.3):
+    return not any(0 < np.hypot(w.xy[0] - v.xy[0], w.xy[1] - v.xy[1]) < clear * 0.5 * (v.drill + w.drill) for w in vias)
+
+
+HEX_ROOM = 1.15  # copper round a via, in radii, from which on its hole is meshed as a hexagon
+
+
+def _hexagon(v):
+    a = np.arange(7) * np.pi / 3
+    return np.c_[v.xy[0] + 0.5 * v.drill * np.cos(a), v.xy[1] + 0.5 * v.drill * np.sin(a)]
+
+
+def _ring(v, r):
+    t = np.arange(WALL_POINTS + 1) * 2 * np.pi / WALL_POINTS
+    return np.c_[v.xy[0] + r * np.cos(t), v.xy[1] + r * np.sin(t)]
 
 
 def triangulate_layout(layout, max_cell, edge_cell=None, min_angle=20.0, max_aspect=5.0, size=None):
@@ -336,12 +362,24 @@ def triangulate_layout(layout, max_cell, edge_cell=None, min_angle=20.0, max_asp
 
         # edge band (between the copper edge and the line edge_cell inside)
         # and interior of the non-feed copper
-        offset_lines, band, interior = [], None, reg
+        offset_lines, band, interior, room = [], None, reg, ()
+        wall = {k: r for k, v in enumerate(vias) if reg is not None and _passes_opening(layout, v) and (r := _wall_rings(v, vias, reg))}
         if e and polys:
             inner = _offset(copper, -e)
+            # the edge band of a small pad leaves the wall of the barrel free (decision 105)
+            eaten = [Polygon(_ring(vias[k], r[-1])) for k, r in wall.items()]
+            # and leaves room for the hexagon in the hole of every other via
+            room = {k for k, v in enumerate(vias) if k not in wall and reg.contains(Point(v.xy).buffer(HEX_ROOM * v.drill / 2))
+                    and _alone(v, vias, 1.0) and not inner.contains(Point(v.xy).buffer(v.drill / 2))}
+            eaten += [Polygon(_hexagon(vias[k])) for k in room]
+            eaten = [q for q in eaten if not inner.contains(q)]
+            if eaten:
+                inner = shapely.union_all([inner.simplify(0.05 * e), *eaten])
             interior = reg.intersection(inner)
             band = reg.difference(inner)
-            lines = inner.boundary.intersection(reg).simplify(0.05 * e)
+            lines = inner.boundary.intersection(reg)
+            if not eaten:
+                lines = lines.simplify(0.05 * e)
             offset_lines = [np.asarray(ln.coords) for ln in getattr(lines, "geoms", [lines])
                             if ln.geom_type == "LineString" and ln.length > tol]
 
@@ -393,17 +431,14 @@ def triangulate_layout(layout, max_cell, edge_cell=None, min_angle=20.0, max_asp
                 add(_densify(snap_to_feeds(r.coords), s_edge, fixed, ports, tol, True), True)
         for ln in offset_lines:
             add(_densify(snap_to_feeds(ln), s_edge, fixed[:0], [], tol, False), False)
-        for v in vias:
+        for k, v in enumerate(vias):
             c = Point(v.xy)
-            rings = _wall_rings(v, vias, interior) if v.has_antipad and interior is not None else ()
+            rings = wall.get(k, ())
             for r in rings:
-                t = np.arange(WALL_POINTS + 1) * 2 * np.pi / WALL_POINTS
-                add(np.c_[v.xy[0] + r * np.cos(t), v.xy[1] + r * np.sin(t)], False)
-            if not rings and interior is not None and interior.contains(c.buffer(v.drill / 2)):
+                add(_ring(v, r), False)
+            if not rings and interior is not None and (k in room or interior.contains(c.buffer(v.drill / 2))):
                 # hexagon: a few triangles inside the hole, little grading around it
-                a = np.arange(7) * np.pi / 3
-                ring = np.c_[v.xy[0] + 0.5 * v.drill * np.cos(a), v.xy[1] + 0.5 * v.drill * np.sin(a)]
-                add(_densify(ring, s_edge, fixed[:0], [], tol, True), True)
+                add(_densify(_hexagon(v), s_edge, fixed[:0], [], tol, True), True)
 
         lay_nodes, lay_tris = [], []
         if P:

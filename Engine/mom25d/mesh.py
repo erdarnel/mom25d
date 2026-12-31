@@ -833,12 +833,14 @@ class Layout:
         return m
 
 
-def _opening_mesh(parts, how):
-    """Mesh of the openings of one plane, parts: [((max_cell, edge_cell, size), region), ...]."""
+def _opening_mesh(parts, how, barrels=()):
+    """Mesh of the openings of one plane, parts: [((max_cell, edge_cell, size), region), ...]. barrels: (centre, radius) of the
+    islands of `Mesh.cut_barrels`."""
     meshes = []
     for (mc, ec, size), region in parts:
         sub = Layout()
         sub.add_polygon(region, layer="aperture")
+        sub.barrel_rims = list(barrels)
         meshes.append(sub.mesh(mc, ec, None, size=size, **how))
     return meshes[0] if len(meshes) == 1 else Mesh.joined(meshes)
 
@@ -1171,7 +1173,8 @@ class Mesh:
         on = self.tri_layer == li
         c = self.centroid
         x, y = v.xy
-        if barrel is not None and barrel[2] > 0.5 * v.drill and self.whole_vias[barrel[0]].has_antipad:
+        if barrel is not None and barrel[2] > 0.5 * v.drill and (
+                self.whole_vias[barrel[0]].has_antipad or any(k == barrel[0] for k, _ in getattr(self, "barrels_cut", ()))):
             (bx, by), r = barrel[1:]
             p, ref = (c[:, 0] - bx) + 1j * (c[:, 1] - by), (x - bx) + 1j * (y - by)
             t = np.nonzero(on & (np.abs(np.abs(p) - r) <= self.WALL_BAND * r))[0]
@@ -1353,7 +1356,7 @@ class Mesh:
             lo, hi = g["planes"]
             if lo != hi or "parts" not in g or g["how"]["kind"] != "tri" or lo not in rank:
                 continue
-            parts, cut = [list(p) for p in g["parts"]], False
+            parts, cut = [list(p) for p in g["parts"]], []
             for k, v in enumerate(vias):
                 a, b = sorted((rank.get(v.top, -2), rank.get(v.bottom, -2)))
                 if a == -2 or not a < rank[lo] < b or lo in v.connect or v.antipad_at(lo) is not None:
@@ -1365,11 +1368,11 @@ class Mesh:
                         p[1] = p[1].difference(Point(v.xy).buffer(r, quad_segs=BARREL_SEGMENTS))
                         vias[k] = replace(v, connect=tuple(v.connect) + (lo,))
                         self.barrels_cut = getattr(self, "barrels_cut", frozenset()) | {(k, lo)}
-                        cut = True
+                        cut.append((v.xy, r))
                         break
             if cut:
                 g["parts"] = parts
-                g["mesh"] = _opening_mesh(parts, g["how"])
+                g["mesh"] = _opening_mesh(parts, g["how"], cut)
         if vias != self.vias:
             self._vias(vias)
         return self
