@@ -36,8 +36,8 @@ another solver: a difference may be one of these, not an error. Things that fail
   pair (D15, D18). No mutual inductance between vertical and horizontal currents (PEEC, D15). The barrel current is a
   filament of the drill radius; a via attaches to the copper inside its hole
   (through an antipad: 8 filaments, attached along the wall, D67).
-- **Vias through a plane opening** (not connected): one filament of the barrel's radius, the current split at the plane like that of any other via, coupled to the opening
-  by the layered field of its current and of its end charges (D102).
+- **Vias through a plane opening** (not connected): the barrel's cross-section is an island of copper in the opening, 4 filaments on its wall; opening and via are coupled by the layered field of the current, of the barrel's charge
+  and of the charges at its ends (D102, D103). On grid meshes one filament that passes through the opening, without the barrel's charge.
 - **Antipads** (when given) are modelled with a ring-expanded frill field; otherwise a via passing a plane without
   `connect` and outside any opening is taken as passing a negligibly small hole (D22).
 

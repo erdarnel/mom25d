@@ -723,8 +723,9 @@ class HOperator:
                 self.Zxx[np.ix_(v - nb, v - nb)] += D
             self.Zab = B[:nb].T.tocsr()
             Bx = B[nb:].toarray()
-            if self.nl_via:  # the linear functions do not couple to openings
-                Bx = np.insert(Bx, [g.nv] * self.nl_via, 0, axis=0)
+            if self.nl_via:  # the linear functions follow the pulses here, there the antipads
+                k = len(Bx) - self.nl_via
+                Bx = np.vstack([Bx[:g.nv], Bx[k:], Bx[g.nv:k]])
             self.Zxx[a0:, :a0] = Bx.T
             self.Zxx[:a0, a0:] = Bx
             self.Zxx[a0:, a0:] = Y

@@ -2,8 +2,11 @@
 
 ## Unreleased
 
+- **Vias through openings of any shape** (decisions 102, 103): a via that passes a plane inside an `add_aperture` opening, alone or with others in one oblong opening, now agrees with Palace as one with `antipad=` does. Pair of vias through two planes with a shared oblong opening, |S11| (linear) at
+  10 / 20 / 30 GHz: differential 0.082 / 0.135 / 0.126 (Palace 0.086 / 0.138 / 0.127, 0.3.0: 0.758 / 0.291 / 0.015), common 0.338 / 0.554 / 0.627 (0.338 / 0.543 / 0.623, 0.3.0: 0.612 / 0.417 / 0.688). The barrel is left out of the opening's mesh by itself, coarse openings do. Needs `kind="tri"`.
+- **Changed slightly: stitching vias near plane openings** (decision 103): the charge on their barrels now acts on the opening.
 - **Fixed, results change: vias that pass a plane inside an `add_aperture` opening** (decision 102). They were not coupled to the opening and acted like a capacitor in series: 8 mm line between two such vias, |S21| (linear) at 0.01 / 1 / 10 GHz 0.000 / 0.005 / 0.54 instead of 1.000 / 0.992 / 0.94. No warning told.
-  An opening over a whole model now gives the model without the plane. Vias with `antipad=` were and are right, and still the better choice where a round hole does.
+  An opening over a whole model now gives the model without the plane.
 - **Fixed, results change: vias that end on meshed copper beside an opening, below about 3 GHz** (decision 102), e.g. the fence of a line in a stitched pour over a slot in the next plane. S of a 5 mm line jumped with frequency (|S11| / f 0.012 to 0.071 per GHz between 0.1 and 1 GHz, now 0.040 throughout), |S21| up to 1.0004.
 - **Fixed: two Solvers on one mesh with plane openings**, the first or second with `vias="quasi-static"`: the next one with full-wave vias gave wrong S without a warning (S21 0.05 instead of 1).
 - **Faster with plane openings, FFT and H-matrix solver** (decision 102): at low frequency 4-10 instead of 100-500 GMRES steps, and the preconditioner 5-7 times faster where the openings have thousands of unknowns. 8273 unknowns, 2475 in the opening, 82 vias: 202 -> 29 s at 0.1 GHz, 48 -> 27 s at 20 GHz.

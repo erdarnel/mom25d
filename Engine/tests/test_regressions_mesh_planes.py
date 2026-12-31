@@ -79,7 +79,7 @@ def test_gap_ports_over_plane_opening():
     pad vias pass through it) is passive and symmetric. Before both fixes: 20-45 % missing, |S| > 1 near 33 GHz."""
     void = box(-L / 2 - 1.0, -(W / 2 + G + 0.05), L / 2 + 1.0, W / 2 + G + 0.05)
     m, S = _solve(_line(void))
-    assert m.via_open_crossings().sum() == 4                      # the four pad vias pass through the opening
+    assert len(m.barrels_cut) == 4 and m.via_open_crossings().sum() == 4 * 2 * 4  # the four pad vias pass through the opening: two pieces, four filaments
     lost = 1 - abs(S[0, 0]) ** 2 - abs(S[1, 0]) ** 2
     assert 0.0 <= lost < 0.12
     assert abs(abs(S[0, 0]) - abs(S[1, 1])) < 0.02

@@ -73,6 +73,10 @@ class OpeningInterp:
                         for k in side["vkern"].values():
                             h.append(2 * np.pi * r * k(r))
                             wh.append(low * np.maximum(1.0, np.abs(h[-1])))
+                    if "pieces" in side:
+                        for x in 2 * np.pi * side["pieces"][0](r).T:
+                            h.append(x)
+                            wh.append(low * np.maximum(1.0, np.abs(x)))
                     k_tem = sections[side["section"]][2]
                     if k_tem is not None and self.model._vert:
                         h.append(0.5 * np.pi / 1j * k_tem * r * hankel2(1, k_tem * r))
@@ -103,7 +107,7 @@ class OpeningInterp:
     def room(self):
         """How many more fills may be stored."""
         n, nt = self.model.n, self.model.all.verts.shape[0]
-        nb = self.keys.size if self.keys is not None else n * (self.model.solver.mesh.n_unknowns - n)
+        nb = self.keys.size if self.keys is not None else n * self.model.n_rows
         size = 4 * (n * (n + 1) + nt * (nt + 1)) + 16 * nb
         return int(self.MEMORY * (_available_memory() + size * len(self.fills)) / size) - len(self.fills)
 
@@ -205,4 +209,4 @@ class OpeningInterp:
         _fast.mirror(K)
         _fast.add_charges(Y, K, *mod._charge_places(), 1 / (2j * np.pi * freq * EPS0))
         _fast.mirror(Y, -EPS0 / MU0)
-        return Y, sp.csr_matrix((d, self._ind, self._ptr), shape=(mod.solver.mesh.n_unknowns - n, n))
+        return Y, sp.csr_matrix((d, self._ind, self._ptr), shape=(mod.n_rows, n))

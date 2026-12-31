@@ -972,6 +972,9 @@ class Solver:
 
         if vias not in ("auto", "quasi-static", "full"):
             raise ValueError("vias must be 'auto', 'quasi-static' or 'full'")
+        if self.CUT_BARRELS and getattr(mesh, "n_ap", 0):
+            st = substrate if isinstance(substrate, Stackup) else substrate.to_stackup()
+            mesh.cut_barrels(sorted(list(st.metals) + list(st.planes), key=st.level_z))
         if vias == "auto":
             mesh, vias = self._auto_vias(mesh, substrate if isinstance(substrate, Stackup) else substrate.to_stackup())
         elif vias == "quasi-static" and getattr(mesh, "auto_split", False):
@@ -1117,6 +1120,7 @@ class Solver:
 
     AUTO_FILAMENTS = 4  # filaments per barrel with vias="auto"
     OPENING_FILAMENTS = 8  # the same for a barrel that passes a plane through an antipad
+    CUT_BARRELS = True  # barrels in a plane's opening are islands of copper in it (Mesh.cut_barrels, decision 103)
 
     @classmethod
     def _auto_vias(cls, mesh, st):
@@ -1310,6 +1314,8 @@ class Solver:
             Zx[:nj, :nj] = Z
             del Z
             B = B.toarray()
+            if len(B) > nj:
+                B, Y = self._wave.opening_columns(B[:nj], B[nj:], Y)
             Zx[:nj, nj:] = B
             Zx[nj:, :nj] = B.T
             Zx[nj:, nj:] = 0.5 * (Y + Y.T)

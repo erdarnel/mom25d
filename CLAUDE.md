@@ -1337,7 +1337,7 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     - Two planes of one closed section: minus the transfer admittances y^h, y^e (TL current at the shorted top for 1 V at the bottom) in the place of the input admittances, static part 4 eps / (4 pi R), 4 / (4 pi R) with R over the section height in closed form. All openings are one
       mesh with a layer per plane, assembled by `solver.assemble`.
     - 0.3 / 0.2 mm GCPW on 0.3 mm of eps_r 3, second plane 0.1 mm above the ground with a slot of half-width 0.2 / 0.4 / 0.6 mm, Z0: 71.5 / 75.0 / 75.0 ohm, without that plane 75.0 (2-D FD 70.3 / 73.9 / 74.1, without 74.1); before 64.5 at 0.4 mm (FD solid 63.7).
-    - A via through meshed openings: decision 102; `antipad=` is still better.
+    - A via through meshed openings: decisions 102 and 103.
 96. **Copper loss round openings** (2026-12-30; `planeloss.PlaneLoss`, added in `ApertureModel.blocks`; tests at the end of `test_metal_in_void.py`). A line left in an opening has its current on the closed plane, which was lossless: `sigma` changed nothing.
     - First order: Zs Int H_a . H_b over the plane faces of the sections next to openings, H magnetostatic with images (magnetic charge div M, vias). On faces with openings the foil counts half (two faces), at the rim Lewin's stopping distance t / 290.
     - 0.556 / 0.2 mm GCPW of decision 91, sigma 5.8e7, R / Rs straight from the fields in the middle of an 8 mm line (I from dV/dx): 1911 / 1952 / 1902 / 1772 1/m at 1 / 3 / 10 / 20 GHz with t = 35 um (2-D boundary elements 2011),
@@ -1409,6 +1409,17 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     - **Preconditioner with openings:** its couplings metal - opening were cut at 1e-3 of the row's largest entry, which left charge in the loops. Now at 1e-3 (k D)^2. FFT solver, N 2458 (1539 in the opening), 0.01 / 0.1 / 0.3 GHz: 434 / 125 / 20 -> 4 / 4 / 4 steps; N 8273 with 82 vias, 0.1 GHz: 498 -> 6.
     - `_Bordered` works out X A^-1 X^T in threads (SuperLU has one, but lets others run) and with X as a dense matrix: N 9475 30 -> 5 s, N 23 751 (7857 in the border) 208 -> 31 s. The same border for the vias of a board without openings gains nothing (N 17 800, 322 vias: 9.6 / 14 s).
     - `Mesh.unsplit_barrels` shared the openings' unknown numbers with its original: after a quasi-static Solver on a mesh another one with full-wave vias gave S21 0.05 instead of 1, no warning.
+103. **Barrels in plane openings are islands of copper, and their charge counts** (2026-12-31; `Mesh.cut_barrels`, `Solver.CUT_BARRELS`, `aperture._piece_fields`, `ApertureModel._spread`, `ViaWave.opening_columns`; tests `test_caged_via_through_meshed_openings`,
+    `test_field_of_a_charged_via_piece`, reference `ref_via_pair_palace.py`). What decision 102 left: an opening went through the barrel, which was one filament without charge at the plane.
+    - The barrel's cross-section (12-gon of its area) is cut out of the opening and the via connected to the plane there (decision 91: an island's potential is free). In place on the caller's mesh at Solver time, when the stack order is known; `mesh.whole_vias` then has the plane in `connect`,
+      `layout.vias` has not. Not for grid meshes, `antipad=`, barrels at the rim or split by the user: those stay as in decision 102. Such a via then gets 4 filaments and linear functions like any other.
+    - The linear functions (barrel charge between two planes) couple to openings: rho H_phi from `plate_current`, its 1 / k tail in closed form. Their rows follow the metal's in B (`n_rows`); the dense solver eliminates them (`opening_columns`), the others have them as unknowns.
+      Field between two planes against images of the charge: 1e-3 (2e-5 with 4000 pieces).
+    - **False resonance** (10 to 60 GHz, lower with coarser openings; |dS| 0.6 there, |S| 1.004): a filament stands on the barrel's wall, half of its cross-section over the opening's triangles. Loops of magnetic current took what passed them for a charge. Finer quadrature, a tube instead of a disc, a larger island only move it.
+      **No conduction current may pass the triangles of an opening where the via ends on its plane:** there a filament is 8 points on its sector of the barrel, at 0.9 of the radius (or of the distance to the rim, which the edge correction moves inwards), with no radius of its own. At 1.0 the resonance is back.
+    - Caged via through two planes, |S11| (linear) at 20 / 30 GHz, Palace 0.253 / 0.276: 0.252 / 0.282, S21 phase +1.3 / +2.1 deg (copper cells 0.12 mm: +0.9 / +1.4); `antipad=` 0.254 / 0.281, +0.6 / +0.8 deg. Opening cells of 0.25 / 0.1 to 0.08 / 0.02 mm change S by less than 0.006 up to 60 GHz. 8 filaments: 0.250 / 0.278, same phase.
+    - Two vias 0.8 mm apart through one oblong opening (1.2 x 2.0 mm) in each of two planes, 10 cage vias, |S11| (linear) at 10 / 20 / 30 GHz: differential 0.082 / 0.135 / 0.126 (Palace 0.086 / 0.138 / 0.127), common 0.338 / 0.554 / 0.627 (0.338 / 0.543 / 0.623). Two round `antipad=` instead: 0.073 / 0.119 / 0.109, 0.318 / 0.518 / 0.593.
+      0.3.0 with the openings: 0.758 / 0.291 / 0.015, 0.612 / 0.417 / 0.688.
 
 ## Validation baseline (keep these numbers when changing things)
 
@@ -1532,7 +1543,7 @@ reference cases (e.g. coupled lines) before trusting new features.
 
 **From 2026-10-16 (large multilayer boards):**
 - ~~Metal in void~~ done (decision 91): copper in the opening of a plane on the same level. Open: feed ports on such lines.
-- ~~Signal via through a stack of plane openings with a ground-via cage~~ done (decision 102); what is left against Palace: one filament at the opening instead of 8.
+- ~~Signal via through a stack of plane openings with a ground-via cage~~ done (decisions 102, 103).
 
 **From 2026-10-14 (internal ports / aperture models, decision 35):**
 - Root cause of the tan d = 0 internal-port error (kernel path for real-axis poles near the gap).

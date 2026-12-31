@@ -400,7 +400,19 @@ class ViaWave:
         Cl = self.frill_coupling(fm, greens)
         U, S = self.schur
         X = np.linalg.solve(S, Cl)
+        self.frill_x = X
         return C - U @ X, F + Cl.T @ X
+
+    def opening_columns(self, B, Bl, Y):
+        """B and Y of aperture.ApertureModel after the elimination of the linear functions, whose rows are Bl. Call after rows()
+        and frill_columns() at the same frequency."""
+        U, S = self.schur
+        n = len(U)
+        B, X = B.copy(), np.linalg.solve(S, Bl)
+        B[:n] -= U @ X
+        if len(B) > n:  # antipad frills
+            B[n:] += self.frill_x.T @ Bl
+        return B, Y - Bl.T @ X
 
     def frill_coupling(self, fm, greens):
         """Antipad frills and the linear functions (barrel charge next to a plane): (n_lin, nf), as C of

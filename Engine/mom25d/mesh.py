@@ -23,6 +23,7 @@ from .edgefix import EDGE_GROWTH, grow_edges
 
 _DIRS = {"+x": (1, 0), "-x": (-1, 0), "+y": (0, 1), "-y": (0, -1)}
 SOURCES = ("auto", "sheet", "delta")  # how a lumped component or gap port drives its bridge (Layout.add_lumped)
+BARREL_SEGMENTS = 3  # edges per quarter of a barrel that is cut out of a plane's opening (Mesh.cut_barrels)
 FRILL_RINGS = 8  # radial potential basis functions per antipad (antipad.py)
 FRILL_UNEVEN = (2, 1, 4)  # uneven field in an antipad (uneven.py): highest cos/sin(m phi), radial shapes "e", "h"; None: off
 
@@ -826,14 +827,20 @@ class Layout:
                     here.append([cells, region])
             groups = []
             for planes, here in parts.items():
-                meshes = []
-                for (mc, ec, size), region in here:
-                    sub = Layout()
-                    sub.add_polygon(region, layer="aperture")
-                    meshes.append(sub.mesh(mc, ec, None, kind, min_angle, max_aspect, size=size, edge_growth=edge_growth))
-                groups.append(dict(planes=planes, mesh=meshes[0] if len(meshes) == 1 else Mesh.joined(meshes)))
+                how = dict(kind=kind, min_angle=min_angle, max_aspect=max_aspect, edge_growth=edge_growth)
+                groups.append(dict(planes=planes, mesh=_opening_mesh(here, how), parts=here, how=how))
             m.set_apertures(groups)
         return m
+
+
+def _opening_mesh(parts, how):
+    """Mesh of the openings of one plane, parts: [((max_cell, edge_cell, size), region), ...]."""
+    meshes = []
+    for (mc, ec, size), region in parts:
+        sub = Layout()
+        sub.add_polygon(region, layer="aperture")
+        meshes.append(sub.mesh(mc, ec, None, size=size, **how))
+    return meshes[0] if len(meshes) == 1 else Mesh.joined(meshes)
 
 
 def _grid_lines(fixed, refine, lo, hi, max_cell, tol):
@@ -1327,9 +1334,49 @@ class Mesh:
         self.ap_groups = list(groups)
         self._count()
 
+    def cut_barrels(self, order):
+        """Take the barrels of the vias that pass a plane inside one of its openings out of the opening's mesh, as islands of copper
+        that the vias are connected to (decision 103), in place. The part of an opening inside a barrel is no opening: with it the
+        capacitance between barrel and rim is missing. order: as for assign_levels. Not for grid meshes, barrels that touch
+        the rim, vias with an `antipad=` for that plane and barrels split by the user."""
+        from dataclasses import replace
+
+        from shapely.geometry import Point
+
+        groups = getattr(self, "ap_groups", [])
+        if not groups or getattr(self, "barrel_split", 1) != 1:
+            return self
+        rank = {n: i for i, n in enumerate(order)}
+        rank["gnd"] = -1
+        vias = list(self.vias)
+        for g in groups:
+            lo, hi = g["planes"]
+            if lo != hi or "parts" not in g or g["how"]["kind"] != "tri" or lo not in rank:
+                continue
+            parts, cut = [list(p) for p in g["parts"]], False
+            for k, v in enumerate(vias):
+                a, b = sorted((rank.get(v.top, -2), rank.get(v.bottom, -2)))
+                if a == -2 or not a < rank[lo] < b or lo in v.connect or v.antipad_at(lo) is not None:
+                    continue
+                n = 4 * BARREL_SEGMENTS  # a polygon of the circle's area
+                r = 0.5 * v.drill * np.sqrt(2 * np.pi / n / np.sin(2 * np.pi / n))
+                for p in parts:
+                    if p[1].contains(Point(v.xy).buffer(1.1 * r)):
+                        p[1] = p[1].difference(Point(v.xy).buffer(r, quad_segs=BARREL_SEGMENTS))
+                        vias[k] = replace(v, connect=tuple(v.connect) + (lo,))
+                        self.barrels_cut = getattr(self, "barrels_cut", frozenset()) | {(k, lo)}
+                        cut = True
+                        break
+            if cut:
+                g["parts"] = parts
+                g["mesh"] = _opening_mesh(parts, g["how"])
+        if vias != self.vias:
+            self._vias(vias)
+        return self
+
     def via_open_crossings(self):
         """Bool per via segment: it passes a plane level (without connecting to it) at a point inside one of that
-        plane's apertures. Such a via runs through an opening, not through a solid plane: the section split of
+        plane's apertures, or ends there on the island that `cut_barrels` made of its barrel. Such a via runs through an opening, not through a solid plane: the section split of
         `solver.via_impedance` (closed-section TEM radial wave into an infinite plane pair) does not apply to it."""
         segs = getattr(self, "via_segments", [])
         out = np.zeros(len(segs), bool)
@@ -1338,7 +1385,12 @@ class Mesh:
             return out
         rank = {n: i for i, n in enumerate(self.level_order)}
         rank["gnd"] = -1
+        cut = getattr(self, "barrels_cut", ())
         for k, g in enumerate(segs):
+            b = g["via"] if getattr(self, "barrels", None) is None else self.barrels[g["via"]][0]
+            if (b, g["top"]) in cut or (b, g["bottom"]) in cut:
+                out[k] = True
+                continue
             v = self.vias[g["via"]]
             hi, lo = sorted((rank[g["top"]], rank[g["bottom"]]), reverse=True)
             for grp in groups:

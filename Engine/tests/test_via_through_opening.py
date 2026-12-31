@@ -2,7 +2,7 @@
 pytest -q Engine/tests/test_via_through_opening.py"""
 import numpy as np
 import pytest
-from shapely.geometry import box
+from shapely.geometry import LineString, Point, box
 
 from mom25d import Dielectric, Layout, Solver, Stackup, _fast, aperture, mm
 
@@ -89,3 +89,73 @@ def test_line_over_a_slot_with_fence_vias_at_low_frequency():
     assert np.abs(Q - S[-1:]).max() < 0.005
     again = Solver(m, st, verbose=False, method="dense").sweep(f, interp=None).S
     assert np.abs(again - S).max() < 1e-9
+
+
+def _caged(f, how, opening=(0.25, 0.1), **k):
+    """Via from L1 to a bottom line through two planes with 1.2 mm round openings, six ground vias round it: as ref_caged_via_palace.py."""
+    st = Stackup([Dielectric(2 * mm, 1.0, 1e-5)] + [Dielectric(0.17 * mm, 3.4, 0.004)] * 3, {"L1": 4, "LB": 1}, "air", planes={"P2": 2, "P3": 3})
+    lay, w = Layout(), 0.36 * mm
+    for p in ("P2", "P3"):
+        lay.add_plane(p)
+        if how == "opening":
+            lay.add_aperture(p, Point(0, 0).buffer(0.6 * mm, quad_segs=6), max_cell=opening[0] * mm, edge_cell=opening[1] * mm)
+    lay.add_rect(-2 * mm, -w / 2, 0, w / 2, layer="L1")
+    lay.add_rect(0, -w / 2, 2 * mm, w / 2, layer="LB")
+    lay.add_port("1", (-2 * mm, 0), "-x", w, 5 * mm, layer="L1")
+    lay.add_port("2", (2 * mm, 0), "+x", w, 12 * mm, layer="LB", margin=1.2 * mm)
+    lay.add_via(0, 0, drill=0.3 * mm, pad=0.5 * mm, top="L1", bottom="LB", **({} if how == "opening" else dict(antipad=1.2 * mm)))
+    for a in np.pi / 6 + np.arange(6) * np.pi / 3:
+        lay.add_via(0.9 * mm * np.cos(a), 0.9 * mm * np.sin(a), drill=0.3 * mm, pad=0.3 * mm, top="P3", bottom="P2")
+    m = lay.mesh(0.25 * mm, 0.06 * mm, kind="tri")
+    return m, st, Solver(m, st, verbose=False, **{"method": "dense", **k}).sweep(np.asarray(f), interp=None).S
+
+
+def test_caged_via_through_meshed_openings():
+    """|S11| at 20 / 30 GHz 0.253 / 0.276 (Palace); 0.305 / 0.354 with the opening going through the barrel (decision 102). The openings'
+    cells must not matter: with the current of the filaments passing through their triangles there was a resonance at 22 GHz."""
+    f = [10e9, 20e9, 22e9, 30e9]
+    m, st, S = _caged(f, "opening")
+    assert m.whole_vias[0].connect == ("P2", "P3") and m.layout.vias[0].connect == ()
+    s11 = 0.5 * np.abs(S[:, 0, 0] + S[:, 1, 1])
+    assert abs(s11[1] - 0.253) < 0.01 and abs(s11[3] - 0.276) < 0.015
+    phase = np.degrees(np.angle(S[[1, 3], 1, 0] * np.exp(-1j * np.radians([-174.36, 98.69]))))
+    assert np.abs(phase).max() < 3
+    assert np.linalg.svd(S, compute_uv=False).max() < 1.0005
+    ref = _caged(f, "antipad")[2]
+    assert np.abs(S - ref).max() < 0.03
+    if _fast.ENABLED:
+        for method in ("pfft", "hmatrix"):
+            T = Solver(m, st, verbose=False, method=method).sweep(np.asarray(f), interp=None).S
+            assert np.abs(T - S).max() < 5e-5
+
+
+def test_field_of_a_charged_via_piece():
+    """The linear current function between two planes: what a disc round the via sees, against images of its charge."""
+    er, t = 3.0, 0.2 * mm
+    st = Stackup([Dielectric(0.3 * mm, er), Dielectric(t, er), Dielectric(0.1 * mm, er)], {"L1": 3}, "air", planes={"P1": 1, "P2": 2})
+    k = aperture.ApertureKernels(1e8, st, "P1", "P1", {"up": [], "dn": []}, 10 * mm, {1: ([(0.0, t)], [])})
+    rho = np.array([0.02, 0.05, 0.1, 0.3]) * mm
+    n = 2000
+    z = (np.arange(n) + 0.5) / n * t + 2 * t * np.arange(-200, 201)[:, None]
+    enclosed = np.array([1 + 2 / n * ((z / np.hypot(z, r)).sum(0) - np.sign(z).sum(0)).sum() for r in rho])
+    assert np.abs(2 * np.pi * k.sides["up"]["pieces"][0](rho)[:, 1] - enclosed).max() < 1e-3
+
+
+def test_via_pair_in_a_shared_opening_vs_palace():
+    """Two vias through one oblong opening per plane (ref_via_pair_palace.py). Before decision 102 |S11| of the differential mode at 10 GHz was 0.76."""
+    st = Stackup([Dielectric(2 * mm, 1.0, 1e-5)] + [Dielectric(0.17 * mm, 3.4, 0.004)] * 3, {"L1": 4, "LB": 1}, "air", planes={"P2": 2, "P3": 3})
+    lay, w = Layout(), 0.36 * mm
+    for p in ("P2", "P3"):
+        lay.add_plane(p)
+        lay.add_aperture(p, LineString([(0, -0.4 * mm), (0, 0.4 * mm)]).buffer(0.6 * mm, quad_segs=6), max_cell=0.2 * mm, edge_cell=0.08 * mm)
+    for i, y in enumerate((-0.4 * mm, 0.4 * mm)):
+        lay.add_rect(-2 * mm, y - w / 2, 0, y + w / 2, layer="L1")
+        lay.add_rect(0, y - w / 2, 2 * mm, y + w / 2, layer="LB")
+        lay.add_port("13"[i], (-2 * mm, y), "-x", w, 6 * mm, layer="L1")
+        lay.add_port("24"[i], (2 * mm, y), "+x", w, 12 * mm, layer="LB", margin=1.2 * mm)
+        lay.add_via(0, y, drill=0.3 * mm, pad=0.5 * mm, top="L1", bottom="LB")
+        for a in np.arange(5) * np.pi / 4:
+            lay.add_via(0.9 * mm * np.cos(a), np.sign(y) * (0.4 + 0.9 * np.sin(a)) * mm, drill=0.3 * mm, pad=0.3 * mm, top="P3", bottom="P2")
+    S = Solver(lay.mesh(0.25 * mm, 0.06 * mm, kind="tri"), st, verbose=False, pairs=[("1", "3"), ("2", "4")]).sweep([10e9, 20e9, 30e9], interp=None).S
+    for a, b, palace in ((0, 1, (0.086, 0.138, 0.127)), (2, 3, (0.338, 0.543, 0.623))):
+        assert np.abs(0.5 * np.abs(S[:, a, a] + S[:, b, b]) - palace).max() < 0.015

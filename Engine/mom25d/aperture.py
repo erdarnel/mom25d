@@ -74,7 +74,7 @@ port; done automatically) or be given (Solver(z0=...)).
 import numpy as np
 from scipy.interpolate import CubicSpline
 from scipy.spatial import cKDTree
-from scipy.special import hankel2
+from scipy.special import hankel2, k1
 
 from .bessel import j0, jv
 from .backref import BackRef
@@ -283,14 +283,43 @@ class _ViaKernel:
         return self.filament(rho) - self.end(rho)
 
 
+def _piece_fields(sec, freq, spans, side, vkern, rho, path):
+    """rho H_phi(rho) at the aperture plane of the via pieces `spans` of a section, functions numbered as in viawave.SectionKernels, as a
+    spline (rho, 2 * spans), and the SectionKernels; without the displacement current of the charges at their ends on metal levels: ApertureModel._end_add."""
+    from .viawave import SectionKernels
+
+    kern = SectionKernels(freq, sec, spans, None)
+    beta = 1.0 / kern.g.t.min()
+    sp = kern.plate_current(np.array([beta + 0j]), side == "dn")[1]
+    # the charge next to the plane leaves a tail like 1 / kr: three terms in closed form
+    K = beta * np.array([22.0, 30.0, 42.0])
+    M = np.stack([(K**2 + beta**2) ** -p for p in (0.5, 1.0, 1.5)], 1)
+    c = np.linalg.solve(M, kern.plate_current(K.astype(complex), side == "dn")[0].T)  # (3, functions)
+
+    def rest(kr):
+        q = kr**2 + beta**2
+        return (kern.plate_current(kr, side == "dn")[0] - (c[0][:, None] / q**0.5 + c[1][:, None] / q + c[2][:, None] / q**1.5)) / kr
+
+    x = np.minimum(beta * rho, 600.0)
+    xk1 = np.where(x > 0, x * k1(np.where(x > 0, x, 1.0)), 1.0)
+    tail = np.stack([(1 - np.exp(-x)) / beta, (1 - xk1) / beta**2, (1 - np.exp(-x) * (1 + x)) / beta**3])
+    H = rho * _hankel(rho, rest, path, 1) + (c.T @ tail + sp[:, None]) / (2 * np.pi)
+    s = 1.0 if side == "up" else -1.0
+    for a, name in enumerate(kern.levels):
+        if name in vkern:
+            H -= s * kern.d[:, a][:, None] * rho * vkern[name].end(rho)
+    return CubicSpline(rho, H.T), kern
+
+
 class ApertureKernels:
     """Kernels of one aperture at one frequency.
 
     stack  : the full Stackup; lo, hi: plane names (equal for a thin plane)
     levels : {"up": [metal level names], "dn": [...]} in the adjacent sections
+    pieces : viawave.ViaWave.pieces, for the fields of the linear via functions (sides[side]["pieces"]: _piece_fields)
     """
 
-    def __init__(self, freq, stack, lo, hi, levels, rho_max):
+    def __init__(self, freq, stack, lo, hi, levels, rho_max, pieces=None):
         self.freq = freq
         self.omega = 2 * np.pi * freq
         self.k0 = k0 = self.omega / C0
@@ -359,6 +388,8 @@ class ApertureKernels:
                 k_v = k0 * np.sqrt(dz / sum(d.t / (d.eps_r * (1 - 1j * d.tand)) for d in between))
                 vkern[name] = _ViaKernel(sec, k0, src, side, dz, k_v, rho, path, (ca - cs) * (1.0 if side == "up" else -1.0))
             self.sides[side] = dict(section=s, stack=sec, kern=kern, vkern=vkern, zp=zp)
+            if pieces and s in pieces:
+                self.sides[side]["pieces"] = _piece_fields(sec, freq, pieces[s][0], side, vkern, rho, path)
         self.self_pair = _Pair(0.0, c_e, c_q, 0.0, CubicSpline(rho, np.stack([S_e, S_q], -1)),
                                CubicSpline(rho, np.zeros_like(rho, dtype=complex)))
         # thick plane: slot filled with the dielectric between the two planes
@@ -449,6 +480,9 @@ class ApertureModel:
     CUT_DZ = 25.0  # metal sources further than CUT_DZ * dz from the aperture are left out
     LOSS = True  # copper loss of the planes round the openings (planeloss.py)
     DROP = 1e-7  # coupling entries below DROP x the largest (of metal and of vertical currents) are dropped
+    SECTOR = 8  # points that stand for a filament of a barrel at an opening's rim (_spread)
+    RING = 0.9  # their distance from the axis, in radii of the barrel
+    VIA_LEVEL = 4  # the same next to vertical currents
     FINE_FRAC = 1.0  # parts at most FINE_FRAC x the width of the kernel (_near_values) across
 
     def __init__(self, solver):
@@ -490,6 +524,9 @@ class ApertureModel:
         self.n = m.n_ap
         self.main = _tri_data(m)
         self._vert = self._vertical_sources()
+        w = solver.via_wave() if self.VERTICAL else None
+        self.lin = np.zeros(0, int) if w is None else np.nonzero(w.lin)[0]  # segments with a linear current function (viawave.py)
+        self.pieces = w.pieces if self.lin.size else None
         self._loss = None
         self.via_loss = None  # of the last blocks(): (unknowns, matrix) to be added to the vertical currents' own block
         self._places = None
@@ -541,7 +578,7 @@ class ApertureModel:
     def _kernels(self, freq):
         """(ApertureKernels of every group, {(i, j): kernels between the openings of two groups}) at freq."""
         sol, st = self.solver, self.solver.stack.at(freq)
-        Ks = [ApertureKernels(freq, st, g["lo"], g["hi"], g["levels"], sol.rho_max) for g in self.groups]
+        Ks = [ApertureKernels(freq, st, g["lo"], g["hi"], g["levels"], sol.rho_max, self.pieces) for g in self.groups]
         pairs = {(i, i): K.self_pair for i, K in enumerate(Ks)}
         for i, j in self.facing:  # openings in the two planes of one section
             pairs[i, j] = _facing_pair(st.section_stack(self.groups[i]["sec"]["up"]), 2 * np.pi * freq / C0, sol.rho_max)
@@ -572,19 +609,19 @@ class ApertureModel:
         return Y, sp.vstack([b for _, b in sorted(Bt, key=lambda q: q[0])]).T.tocsr()
 
     def blocks(self, freq):
-        """B (n_main x n_ap, scipy sparse), Y (n_ap x n_ap) at freq; n_main =
-        all unknowns before the aperture ones."""
+        """B ((n_main + len(self.lin)) x n_ap, scipy sparse), Y (n_ap x n_ap) at freq; n_main = all unknowns before the aperture
+        ones, then the linear functions of the vias, which are none of the solver's unknowns: `eliminate` or operator unknowns."""
         import scipy.sparse as sp
 
         from . import _fast
 
-        st, n_main = self.solver.stack, self.solver.mesh.n_unknowns - self.n
+        st, n_main = self.solver.stack, self.n_rows
         q = self.interp
         if _fast.ENABLED and q.TOL > 0 and not q.off and (q.fills or q.plan is not None) and all(g["lo"] == g["hi"] for g in self.groups):
             Y, B = q(freq)
         else:
             Y, B = self._fill(freq, *(q.taken(freq) or self._kernels(freq)))
-        at = np.concatenate([g["off"] - n_main + np.arange(g["mesh"].n_basis) for g in self.groups])
+        at = np.concatenate([g["off"] - (self.solver.mesh.n_unknowns - self.n) + np.arange(g["mesh"].n_basis) for g in self.groups])
         if not np.array_equal(at, np.arange(self.n)):
             Yg, Y = Y, np.zeros((self.n, self.n), complex)
             Y[np.ix_(at, at)] = Yg
@@ -599,8 +636,13 @@ class ApertureModel:
             self.via_loss = (v, Dvv)
         return B, Y
 
+    @property
+    def n_rows(self):
+        """Unknowns before the openings', and the vias' linear functions."""
+        return self.solver.mesh.n_unknowns - self.n + self.lin.size
+
     def _coupling(self, g, K, side):
-        """D_side = <f_m^M, H_side(unit source n)> as a sparse (na x n_main)
+        """D_side = <f_m^M, H_side(unit source n)> as a sparse (na x n_rows)
         matrix. Sources further than CUT_DZ * dz from every aperture
         triangle (static coupling ~ (dz / R)^3) and entries below DROP x
         the largest (metal and vertical currents each) are left out."""
@@ -610,7 +652,7 @@ class ApertureModel:
         am = g["mesh"]
         Va, Aa, ba, cAa, sza = g["tri"]
         Vm, Am, bm, cAm, szm = self.main
-        n_main = m.n_unknowns - self.n
+        n_main = self.n_rows
         S = K.sides[side]
         okA = ba >= 0
         tree_a = cKDTree(Va.mean(1))
@@ -640,17 +682,49 @@ class ApertureModel:
                 if dmin.min() > self.CUT_DZ * (zb - zlo) + 2 * sza.max():
                     continue
             vert.append((idx, xy, wv, za, zb, sg, ends))
+        rows = {v: r for v, *r in self.pieces[s][1]} if "pieces" in S else {}  # segment: number of its piece, coefficients of l
+        lins = []
+        for k, v in enumerate(self.lin):
+            if v in rows:
+                xy = m.vias[m.via_segments[v]["via"]].xy
+                if tree_a.query(xy)[0] < self.CUT_DZ * float(np.sum(S["pieces"][1].g.t)) + 2 * sza.max():
+                    lins.append((m.n_unknowns - self.n + k, v, np.array(xy), *rows[v]))
         cols = np.unique(np.concatenate([bm[src][bm[src] >= 0] for _, src in work] +
-                                        [np.array([v[0] for v in vert], int)] + [np.zeros(0, int)]))
+                                        [np.array([v[0] for v in vert + lins], int)] + [np.zeros(0, int)]))
         colmap = -np.ones(n_main, int)
         colmap[cols] = np.arange(cols.size)
         D = np.zeros((am.n_basis, cols.size), complex)
         for kern, src in work:
             self._level_add(g, kern, src, D, colmap)
-        if vert:
+        if vert or lins:
             P = quad_points(Va, TRI7_BARY)  # (nta,7,2)
             W = TRI7_W[None, :] * Aa[:, None]
-            R = P[:, None, :, :] - Va[:, :, None, :]  # (nta,3,7,2) r_k - a_i
+            cen = Va.mean(1)
+
+            tree_n = cKDTree(Va.reshape(-1, 2))
+
+            def around(xy, rad, field):
+                """(nta, 3): Int over the opening's triangles of field(rho) phi_hat . (r - a_i) round a vertical current at xy. Triangles that
+                are larger than their distance from it (or than its radius) are cut into parts."""
+                def part(P, W, V):
+                    d = P - xy
+                    rho = np.maximum(np.hypot(d[..., 0], d[..., 1]), 1e-9)
+                    h = W * field(rho) * np.minimum(1.0, (rho / max(rad, 1e-9)) ** 2) / rho
+                    return np.einsum("tk,tik->ti", -h * d[..., 1], P[:, None, :, 0] - V[..., 0, None]) \
+                        + np.einsum("tk,tik->ti", h * d[..., 0], P[:, None, :, 1] - V[..., 1, None])
+
+                dist = np.hypot(*(cen - xy).T) - 0.6 * sza
+                level = np.clip(np.ceil(np.log2(sza / np.maximum(dist, max(rad, 1e-9)))), 0, self.VIA_LEVEL).astype(int)
+                out = np.zeros((len(Va), 3), complex)
+                for lev in np.unique(level):
+                    t = np.nonzero(level == lev)[0]
+                    if lev == 0:
+                        out[t] = part(P[t], W[t], Va[t])
+                    else:
+                        p, w, _ = _rules(Va[t], Aa[t], [lev])
+                        out[t] = part(p.reshape(t.size, -1, 2), w.reshape(t.size, -1), Va[t])
+                return out
+
             sec_k = [k for zb_, zt_, k in K.stack.via_sections(K.freq) if abs(zb_ - zlo) < 1e-12]
             k_tem = sec_k[0] if sec_k else None
             tem = (lambda rho: k_tem / 4j * hankel2(1, k_tem * rho)) if k_tem is not None and self.TEM_DYNAMIC else (lambda rho: 1 / (2 * np.pi * rho))
@@ -670,18 +744,26 @@ class ApertureModel:
                 else:
                     fields.append((1.0, lambda rho: self._hphi(rho, za, zb, z0, zlo, zhi)))
                 rad = 0.5 * m.vias[m.via_segments[idx - m.n_basis]["via"]].drill if ends else 0.0
-                Hv = 0.0
-                for p, wp in zip(xy, wv):
-                    d = P - p  # (nta,7,2)
-                    rho = np.maximum(np.hypot(d[..., 0], d[..., 1]), 1e-9)
-                    h = sum(sign * f(rho) for sign, f in fields) * np.minimum(1.0, (rho / max(rad, 1e-9)) ** 2)
-                    phi = np.stack([-d[..., 1], d[..., 0]], -1) / rho[..., None]  # z x rho_hat
-                    Hv = Hv + (sg * wp * W * h)[..., None] * phi
-                vals = cAa * np.einsum("tkd,tikd->ti", Hv, R)
-                np.add.at(D[:, colmap[idx]], ba[okA], vals[okA])
+                if ends and min(abs(za - z0), abs(zb - z0)) < 1e-12:  # it ends on this plane
+                    xy, rad = self._spread(m.via_segments[idx - m.n_basis]["via"], tree_a, tree_n, sza.max())
+                    wv = np.full(len(xy), 1 / len(xy))
+                vals = sum(sg * wp * around(p, rad, lambda rho: sum(sign * f(rho) for sign, f in fields)) for p, wp in zip(xy, wv))
+                np.add.at(D[:, colmap[idx]], ba[okA], (cAa * vals)[okA])
+            for col, v, xy, sn, c0, c1 in lins:
+                field, sk = S["pieces"]
+                on = abs(sk.spans[sn][0 if side == "up" else 1] - (0.0 if side == "up" else sk.z[-1])) < 1e-11
+                pts, rad = self._spread(m.via_segments[v]["via"], tree_a, tree_n, sza.max()) if on else ([xy], 0.5 * m.vias[m.via_segments[v]["via"]].drill)
+                vals = sum(around(p, rad, lambda rho: field(rho)[..., 2 * sn:2 * sn + 2] @ (c0, c1) / rho) for p in pts) / len(pts)
+                np.add.at(D[:, colmap[col]], ba[okA], (cAa * vals)[okA])
+                for a, name in enumerate(sk.levels):
+                    q = c0 * sk.d[2 * sn, a] + c1 * sk.d[2 * sn + 1, a]
+                    seg = m.via_segments[v]
+                    if q and name in S["vkern"]:
+                        end = "top" if seg["top"] == name else "bottom"
+                        charges.setdefault(name, []).append((colmap[col], q if side == "up" else -q, seg, end))
             for name, own in charges.items():
                 self._end_add(g, S["vkern"][name], own, D)
-        up = np.isin(cols, [v[0] for v in vert])
+        up = np.isin(cols, [v[0] for v in vert + lins])
         for part in (up, ~up):  # apart: the entries of vias are thousands of times larger than those of the metal
             if part.any():
                 E = D[:, part]
@@ -689,6 +771,26 @@ class ApertureModel:
                 D[:, part] = E
         Dc = sp.csr_matrix(D)
         return sp.csr_matrix((Dc.data, cols[Dc.indices], Dc.indptr), shape=(am.n_basis, n_main))
+
+    def _spread(self, k, tree, tree_nodes, size):
+        """(points, radius) of the current of via k (a filament of a barrel) where it ends on the plane of an opening. tree, tree_nodes:
+        of the opening's triangles, no larger than `size`, and of their corners.
+
+        The copper there is no part of the opening, and none of the current may pass through the opening's triangles: loops of
+        magnetic current would take it for a charge, which gave a false resonance between 10 and 60 GHz. So a filament has no
+        radius here, and next to the opening it is spread over its sector of the barrel, just inside the wall."""
+        m = self.solver.mesh
+        v = m.vias[k]
+        if getattr(m, "barrels", None) is None:
+            return [np.array(v.xy)], 0.0
+        c, r = np.array(m.barrels[k][1]), m.barrels[k][2]
+        d = np.array(v.xy) - c
+        if np.hypot(*d) < 0.5 * r or tree.query(c)[0] > 4 * r + size:
+            return [np.array(v.xy)], 0.0
+        n = round(2 * r / v.drill)  # filaments of the barrel
+        p = np.arctan2(d[1], d[0]) + 2 * np.pi / n * ((np.arange(self.SECTOR) + 0.5) / self.SECTOR - 0.5)
+        r = min(r, tree_nodes.query(c)[0])  # the edge correction moves the rim inwards
+        return list(c + self.RING * r * np.stack([np.cos(p), np.sin(p)], 1)), 0.0
 
     def _end_add(self, g, kern, own, D):
         """Add the fields of the end charges of vias on one metal level to D; own: (column, factor, segment, "top" or "bottom").
