@@ -37,7 +37,7 @@ import scipy.sparse.linalg as spla
 
 from . import _fast
 from .backref import BackRef
-from .constants import EPS0, MU0
+from .constants import C0, EPS0, MU0
 from .integrals import TRI3_BARY, TRI3_W, TRI7_W, potential_integrals, quad_points
 from .sheetloss import gram_loss, wall_values
 
@@ -220,6 +220,8 @@ class HOperator:
     solver = BackRef()
     SMALL = 64  # far blocks with a side <= SMALL are stored dense (ACA would not pay)
     CEN = 10.0  # centroid rule for far blocks this many triangle sizes apart (dense far tier)
+    WARN_LOW = 0.1  # warns where the model is less than WARN_LOW / k across
+    LOW = 3.0  # far blocks more accurate where the model is less than LOW / k across (_far_rules)
     ACCEPT = 1.0  # a stalled GMRES solve is accepted at residual <= ACCEPT * tol
     NAME = "H-matrix"
     split_charge = False  # charge coupling kept apart, by triangle pairs (pfft.py)
@@ -279,6 +281,9 @@ class HOperator:
         self.pts1 = cen
         self.u1 = A[tri][..., None] * cA[..., None] * (cen - V[tri, loc])
         self.q1 = A[tri] * cV
+        self._warned = False
+        self._extent_xy = float(np.hypot(*np.ptp(m.nodes, axis=0)))
+        self._eps_max = max(np.real(d.eps_r) for d in st.layers)
         self.bsize = g.size[tri].max(1)  # largest triangle of each basis
         self.blayer = m.edge_layer
         self.wall = getattr(m, "wall", np.zeros(nb, bool))  # thick metal: halves on two levels
@@ -600,17 +605,18 @@ class HOperator:
         self.lowrank = []
         dense = []  # blocks stored as they are: folded into one sparse matrix below
         nent = 0
+        tol, centroid = self._far_rules(greens) if self.far else (self.tol, True)  # none: FFT solver
         with threadpool_limits(1, "blas"):  # thousands of small products: one thread is faster, and with two jobs at a time
             # the threads waited for each other (1.5 -> 17 s at N 3125)
             for a, b in self.far:
                 R, C = a.idx, b.idx
                 # centroid rule once the clusters are >= 8 triangle sizes apart
-                cen = _dist(a, b) >= self.CEN * max(self.bsize[R].max(), self.bsize[C].max())
+                cen = centroid and _dist(a, b) >= self.CEN * max(self.bsize[R].max(), self.bsize[C].max())
                 res = None
                 if min(R.size, C.size) > self.SMALL:
                     res = _aca(lambda i: self._eval(greens, R[i:i + 1], C, cen)[0],
                                lambda j: self._eval(greens, R, C[j:j + 1], cen)[:, 0],
-                               R.size, C.size, self.tol, max(2, min(R.size, C.size) // 3))
+                               R.size, C.size, tol, max(2, min(R.size, C.size) // 3))
                 if res is None:  # small or not low rank: store the block itself
                     Bk = self._eval(greens, R, C, cen)
                     dense.append((R, C, Bk))
@@ -672,7 +678,6 @@ class HOperator:
                 Zvb, Zvv = _via_blocks(g, greens, IVpad, zv)
             else:
                 Zvb, Zvv = self._wave_blocks(greens, IVpad, zv)
-                Zvv[:g.nv, :g.nv] += self.wave.quasi_static(greens, IVpad, zv)
                 k = np.r_[np.arange(g.nv), g.nv + self.lin]
                 Zvb, Zvv = Zvb[k], Zvv[np.ix_(k, k)]
             IVvv = np.asarray(self.Dvia.T @ IVpad[:, g.pad_tris] @ self.Dvia)
@@ -719,6 +724,18 @@ class HOperator:
             self._prec = self._pinfo = None
         self._prec_old = self._prec is not None  # of an earlier assembly
         return self
+
+    def _far_rules(self, greens):
+        """(ACA tolerance, whether distant blocks may take the centroid rule) at greens' frequency.
+
+        The charges of a current loop cancel, and what a block leaves of them counts 1 / (k D)^2 against the loop's inductance,
+        D the size of the model. The centroid rule in one block and three points in the next leave some for a triangle in both."""
+        x = greens.omega / C0 * np.sqrt(self._eps_max) * self._extent_xy / self.LOW
+        if x * self.LOW < self.WARN_LOW and not self._warned:
+            self._warned = True
+            warnings.warn(f"H-matrix solver at {greens.omega / 2e9 / np.pi:.3g} GHz: the model is too small against the wavelength for its far "
+                          "couplings, S-parameters may be off by 0.001 to 0.2 (linear). method='pfft' or 'dense' has no such limit.", RuntimeWarning)
+        return self.tol * min(1.0, max(x * x, 1e-7)), x >= 1.0
 
     def _wave_blocks(self, greens, IVpad, zs):
         return self.wave.extended(greens, IVpad, zs)

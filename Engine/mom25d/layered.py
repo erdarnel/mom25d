@@ -44,7 +44,7 @@ from scipy.interpolate import CubicSpline
 
 from .bessel import j0, jv
 from .constants import C0, MU0
-from .greens import _csqrt_re_pos, _gauss_panels
+from .greens import _csqrt_re_pos, _gauss_panels, _graded_panels
 
 GND = "gnd"
 
@@ -252,20 +252,6 @@ class Stackup:
         w = 2 * np.pi * freq
         kc = np.sqrt(1j * w * MU0 * self.sigma)
         return kc / self.sigma / np.tanh(kc * (self.t if t is None else t)) * (self.rough_factor(freq) if rough else 1.0)
-
-
-def _graded_panels(start, end, widest, k, order=8):
-    """Gauss nodes and weights on panels as wide as their distance from k, the last branch point, and at most `widest`.
-
-    Equal panels no wider than k itself need 755 000 nodes for a 14-um stack with a 0.5-um layer at 10 GHz (30 s) and ten
-    times as many at 1 GHz, these 62 000 for the same kernels (1e-9)."""
-    edges = [start]
-    while edges[-1] < end:
-        edges.append(min(end, edges[-1] + min(widest, edges[-1] - k)))
-    x, w = np.polynomial.legendre.leggauss(order)
-    edges = np.array(edges)
-    half = 0.5 * np.diff(edges)[:, None]
-    return (edges[:-1, None] + half * (1 + x)).ravel(), (half * w).ravel()
 
 
 class _Pair:

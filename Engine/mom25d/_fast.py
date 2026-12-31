@@ -302,6 +302,33 @@ if ENABLED:
                         out[p, i, j] += wk * ((rx - Va[t, i, 0]) * vx + (ry - Va[t, i, 1]) * vy)
 
     @nb.njit(parallel=True, cache=True)
+    def aperture_end(nt, ns, la, ls, start, nq, tpts, tw, sstart, spts, sw, Va, x, c):
+        """Aperture coupling of charge on ns triangles (aperture.ApertureModel._end_add): out[t, i, s] = sum_k sum_l w_k w_l
+        (r_k - a_i) . phi_kl h(|r_k - r'_l|), h the spline (x, c), with the rules la, ls (nt ns) of the pairs, as in `aperture_near`."""
+        out = np.zeros((nt, 3, ns), np.complex128)
+        n = x.size - 1
+        for t in nb.prange(nt):
+            for s in range(ns):
+                p = t * ns + s
+                k0, l0 = start[la[p]] + t * nq[la[p]], sstart[ls[p]] + s * nq[ls[p]]
+                for k in range(k0, k0 + nq[la[p]]):
+                    rx, ry = tpts[k, 0], tpts[k, 1]
+                    hx = hy = 0j
+                    for l in range(l0, l0 + nq[ls[p]]):
+                        dx, dy = rx - spts[l, 0], ry - spts[l, 1]
+                        rho = np.sqrt(dx * dx + dy * dy)
+                        if rho < 1e-12:
+                            continue
+                        i = min(max(np.searchsorted(x, rho, side="right") - 1, 0), n - 1)
+                        u = rho - x[i]
+                        h = sw[l] * (((c[0, i] * u + c[1, i]) * u + c[2, i]) * u + c[3, i]) / rho
+                        hx -= h * dy
+                        hy += h * dx
+                    for i in range(3):
+                        out[t, i, s] += tw[k] * ((rx - Va[t, i, 0]) * hx + (ry - Va[t, i, 1]) * hy)
+        return out
+
+    @nb.njit(parallel=True, cache=True)
     def aperture_far(t0, t1, nptr, nind, Pa, Wa, Va, cAa, Ps, Ws, Vs, cAs, bs, ncol, x, c):
         """Aperture coupling of the aperture triangles t0 ... t1 - 1 with all source triangles but the near ones nind[nptr[t]:nptr[t + 1]],
         rules of few points (Pa (nt, K, 2), Wa (nt, K); Ps, Ws): (t1 - t0, 3, ncol), the sources' half-bases summed into columns bs."""

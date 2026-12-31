@@ -776,7 +776,7 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     - `view3d`: plane apertures are now cut out of the displayed planes (`_tri_poly(cut=...)`); before, planes were
       drawn solid and traces over an aperture looked as if they ran over metal.
 
-36. **Vias through a plane opening** (2026-10-15, `mesh.py` `Mesh.via_open_crossings`, `solver.py`
+36. **Vias through a plane opening** (replaced by decision 102) (2026-10-15, `mesh.py` `Mesh.via_open_crossings`, `solver.py`
     `via_impedance(open_seg=)`). A via that passes a plane level without connecting, at a point inside one of that
     plane's apertures, used to be split per stack section like a via through solid copper: its piece between the
     two plates got the closed-section TEM radial-wave impedance, whose real part is power lost to an infinite
@@ -797,7 +797,7 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     magnetic currents under the line were not resolved at all. Now `_fixed()` writes plain decimals and
     max_cell holds. Models get larger at the same max_cell (a line section 3 647 -> 5 317 unknowns at 0.2 mm):
     choose max_cell for the pours deliberately. Full test suite (114) passes.
-    - Open: an opening over a whole model (all copper + 1 mm) does NOT reproduce the same model without the plane
+    - Open (done: decision 102): an opening over a whole model (all copper + 1 mm) does NOT reproduce the same model without the plane
       (gap-port line 1.5 mm: S21 phase -26 deg vs -100 deg, |dS| up to 1.08), while a 1.3 mm opening along the
       line is consistent (eps_eff 2.52 vs 2.52 without the plane). Large openings close (< 0.1 mm) to dense sheet
       metal are not yet trustworthy; check the aperture size range before using one (CUT_DZ / DROP, the
@@ -1337,7 +1337,7 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     - Two planes of one closed section: minus the transfer admittances y^h, y^e (TL current at the shorted top for 1 V at the bottom) in the place of the input admittances, static part 4 eps / (4 pi R), 4 / (4 pi R) with R over the section height in closed form. All openings are one
       mesh with a layer per plane, assembled by `solver.assemble`.
     - 0.3 / 0.2 mm GCPW on 0.3 mm of eps_r 3, second plane 0.1 mm above the ground with a slot of half-width 0.2 / 0.4 / 0.6 mm, Z0: 71.5 / 75.0 / 75.0 ohm, without that plane 75.0 (2-D FD 70.3 / 73.9 / 74.1, without 74.1); before 64.5 at 0.4 mm (FD solid 63.7).
-    - A via through several meshed openings is still wrong (one quasi-static piece without coupling to the openings, decision 36): use `antipad=`.
+    - A via through meshed openings: decision 102; `antipad=` is still better.
 96. **Copper loss round openings** (2026-12-30; `planeloss.PlaneLoss`, added in `ApertureModel.blocks`; tests at the end of `test_metal_in_void.py`). A line left in an opening has its current on the closed plane, which was lossless: `sigma` changed nothing.
     - First order: Zs Int H_a . H_b over the plane faces of the sections next to openings, H magnetostatic with images (magnetic charge div M, vias). On faces with openings the foil counts half (two faces), at the rim Lewin's stopping distance t / 290.
     - 0.556 / 0.2 mm GCPW of decision 91, sigma 5.8e7, R / Rs straight from the fields in the middle of an 8 mm line (I from dV/dx): 1911 / 1952 / 1902 / 1772 1/m at 1 / 3 / 10 / 20 GHz with t = 35 um (2-D boundary elements 2011),
@@ -1362,7 +1362,7 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     - 0.3 mm line over a 2 mm opening, FFT solver, one frequency, 8 threads, before -> after: N 4911 (3438 in the opening) 18.2 -> 9.7 s; N 7967 (6208) at 10 GHz 141 -> 23 s and 5.6 -> 3.3 GB, at 1 GHz 248 -> 46 s; S the same to 4 digits, 0.01-10 GHz.
     - Above 6000 the block had been thinned and GMRES then stalled for 300 steps before the second try: gone, with `PREC_AP_FULL`, `PREC_AP_DROP`, `PREC_AP_ITS`.
     - Single precision for the dense LU: GMRES did not converge at 0.1 GHz. Kept double.
-    - Left: the openings' own fill (coupling to the metal, dense M-M block), about 40 % of the time; its kernels take 60 s at 0.01 GHz.
+    - Left: the openings' own fill (coupling to the metal, dense M-M block), about 40 % of the time (its kernels at 0.01 GHz: 60 s then, 0.4 s since decision 102).
 99. **Built-in triangle mesher** (2026-12-30; `mesher.py`, `_refine.py`, tests `test_mesher.py`). Shewchuk's Triangle may not be shipped commercially and has no arm64 wheel. Used when `triangle` is not installed or `MOM25D_MESHER=own`;
     with Triangle installed the meshes are bit for bit as before.
     - Constrained Delaunay of `skeleton/delaunay.py`, then points added one at a time (Ungor's off-centres, worst triangle first), never on a segment (Triangle's `YY`): a point beyond a segment or in its diametral lens is dropped and the triangle stays. Crossing
@@ -1391,6 +1391,21 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     - Side wall: `SETBACK` x spacing (0.22 um for 1 um metal) on the sheet at the film adds area to the film: C +4 to +10 %. `_setback` is a fit to thick bars in 2-D; between 1 and 3 spacings it goes over to SETBACK. From 2-D the smaller value would be right at any distance with two sheets (now C 2-4 % high for a 4 x 1 um
       line at 1-4 um); left alone, it changes all chip results.
     - Quadrature: near pairs that do not touch need 2 divisions as well: -8.5 -> +0.7 % at 60 x 60 um. The potentials of the two planes differ by film / plate only.
+102. **Vias through plane openings; low frequencies** (2026-12-31; `aperture._ViaKernel`, `ApertureModel._end_add`, `_graded_panels`, `HOperator._far_rules`; tests `test_via_through_opening.py`). Replaces decision 36.
+    - A via that passed a plane inside an opening was left out of the coupling to it (it lies in no single section). Loops of magnetic current round it kept a charge: a capacitor in series. 8 mm line between two such vias, |S21| (linear) at 0.01 / 1 / 10 GHz
+      0.000 / 0.005 / 0.54, without the plane 1.000 / 0.992 / 0.941, now 1.000 / 0.992 / 0.946. Largest singular value 1.0000 at all frequencies.
+    - Each section now has its part of the via, impedance too (the single piece of decision 36 gave |S| up to 1.16 at 30 GHz once the coupling was there).
+    - **The field of the current and that of its end charge have to cancel against the copper's to 1e-4** in a loop round the via: at 0.01 GHz the rest counts as 1 / (omega C) of a few fF. Three steps, what was left in the loops per ampere: images in a
+      homogeneous section 0.64, layered field of the end charge 0.40, that charge on the pad's triangles with the quadrature of the copper's 0.000. So: filament k H1(2)(k rho) / 4j (equal above and below, its singularity cancels) less the field of the charge.
+    - The same for every via that ends on meshed copper beside an opening, before with images in a homogeneous section.
+    - Opening over a whole model equals the model without the plane now (open point of decision 37; `test_full_opening_matches_no_plane` was an expected failure).
+    - Caged via through two planes of `test_uneven.py`, 20 / 30 GHz, Palace |S11| 0.253 / 0.276: `antipad=` 0.254 / 0.281, meshed openings 0.305 / 0.354 (S21 phase +1.4 / +2.7 deg), before 0.088 / 0.292 (+24 / +7 deg). Finer openings change nothing: one filament
+      instead of 8 (decision 67) and no charge on the barrel at the opening's height.
+    - **Low frequency, path:** the tail of the integration path had panels no wider than kmax_r. Now as wide as their distance from the last branch point (`_graded_panels`). Kernels of an opening at 0.01 GHz 55 -> 0.4 s (4.4 M -> 7400 nodes), one-layer kernels 5.5 -> 0.2 s; equal to 5e-13.
+    - **Low frequency, H-matrix:** the charge part of the far blocks is compressed by basis functions, so what a block leaves of a loop's charge counts 1 / (k D)^2. |dS| to dense, 8 mm line, 0.01 / 0.1 / 0.3 / 1 GHz: 0.96 / 0.088 / 0.025 / 0.007, and nothing told. Below k D = 3 (`LOW`) now a tolerance
+      ~ (k D)^2 and three points in all blocks: 0.18 / 0.013 / 8e-4 / 1.4e-4, and a warning below k D = 0.1. What is left: the rule changes from the near to the far blocks. A cure would be charges by triangles, as in the FFT solver (1.5e-8 there).
+    - FFT solver: stopped if no via piece lies beside copper ("need at least one array to concatenate").
+
 ## Validation baseline (keep these numbers when changing things)
 
 - εr=1 slab vs images: < 1e-6 (relative to 1/4πR), 1–30 GHz.
@@ -1513,12 +1528,11 @@ reference cases (e.g. coupled lines) before trusting new features.
 
 **From 2026-10-16 (large multilayer boards):**
 - ~~Metal in void~~ done (decision 91): copper in the opening of a plane on the same level. Open: feed ports on such lines.
-- Signal via through a stack of plane openings with a ground-via cage: model the coax return (today one quasi-static
-  piece with its image in the plane below, D36: series inductance too high, LIMITATIONS.md).
+- ~~Signal via through a stack of plane openings with a ground-via cage~~ done (decision 102); what is left against Palace: one filament at the opening instead of 8.
 
 **From 2026-10-14 (internal ports / aperture models, decision 35):**
 - Root cause of the tan d = 0 internal-port error (kernel path for real-axis poles near the gap).
-- Large plane openings (decision 37 open point).
+- ~~Large plane openings (decision 37 open point)~~ done (decision 102).
 - A port for a line in a plane aperture (CPW over an infinite plane): e.g. a slot port (magnetic-current delta
   source across the aperture between line and plane), or allow a meshed sheet on the same level as a plane
   (today it needs a thin spacer layer).

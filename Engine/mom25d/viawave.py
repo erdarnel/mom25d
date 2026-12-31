@@ -33,7 +33,7 @@ enters the frill equations in frill_columns; the uniform part is antipad.FrillMo
 Shielding box: the walls add the images of vertical current and charge, minus one per reflection (SectionKernels.images,
 decision 76).
 
-Not covered: segments through a plane aperture (decision 36, still quasi-static). The vertical current of thick-metal
+Not covered: the vertical current of thick-metal
 side walls sees the vias through the charges at its two levels only, not through their vector potential (decision 60: up to 2 deg in
 the phase of a via at 30 GHz with 35 um copper, 0.8 dB in a coupling of -43 dB).
 
@@ -240,15 +240,14 @@ class SectionKernels:
         return out.reshape(shape)
 
 
-def section_pieces(st, via_spans, on):
-    """{section: (spans, rows)} of the via segments with on: distinct (zb, zt) from the section's bottom; per piece the
+def section_pieces(st, via_spans):
+    """{section: (spans, rows)} of the via segments: distinct (zb, zt) from the section's bottom; per piece the
     segment, the number of its span and the coefficients of the segment's l on the piece's p and l."""
     out, tol = {}, 1e-12
     for s in range(len(st.bounds) - 1):
         z0, z1 = float(st.z[st.bounds[s]]), float(st.z[st.bounds[s + 1]])
         spans, rows = [], []
-        for k in np.nonzero(on)[0]:
-            a, b = via_spans[k]
+        for k, (a, b) in enumerate(via_spans):
             lo, hi = max(a, z0), min(b, z1)
             if hi - lo <= tol:
                 continue
@@ -274,17 +273,15 @@ class ViaWave:
         self.box = None if b is None else (b[2] - b[0], b[3] - b[1], solver._box_reach)
         self.org = np.zeros(2) if b is None else np.array(b[:2], float)
         nv = geom.nv
-        op = np.zeros(nv, bool) if geom.via_open is None else np.asarray(geom.via_open, bool)
-        self.on = ~op
         # segments with a linear function; not those that pass a plane without an antipad: their barrel charge would sit against
         # the edge of a hole of the barrel's own size (transition through one plane: |S11| 0.66 instead of 0.22 at 15 GHz)
         zp = [float(st.z[k]) for k in st.planes.values()]
-        self.lin = self.on & ~np.array([any(a + 1e-9 < z < b - 1e-9 for z in zp) for a, b in geom.via_spans], bool)
+        self.lin = ~np.array([any(a + 1e-9 < z < b - 1e-9 for z in zp) for a, b in geom.via_spans], bool)
         self.lin &= np.array([b - a > 1e-12 for a, b in geom.via_spans], bool)  # the current of a port's hole has no length
         self.xy = np.array([v.xy for v in geom.vias], float).reshape(-1, 2)
         self.rad = np.array([0.5 * v.drill for v in geom.vias])
         # pieces per section: (segment, span index, coefficient of the global l on the local p, l)
-        self.pieces = section_pieces(st, geom.via_spans, self.on)
+        self.pieces = section_pieces(st, geom.via_spans)
         self.qp = quad_points(m.verts, TRI7_BARY)
         self.qw = TRI7_W[None, :] * m.area[:, None]
         self.size = geom.size
@@ -446,22 +443,3 @@ class ViaWave:
         if fm.uneven is not None:
             Cl += fm._uv[nv:]
         return Cl[self.lin]
-
-    def quasi_static(self, greens, IVpad, zs=0.0):
-        """What the segments through a plane opening keep from the quasi-static model (nv x nv): their partial
-        inductance and the Im gV(0) correction among themselves."""
-        from .solver import _radiation_constant, via_impedance
-
-        geom, o = self.geom, np.nonzero(~self.on)[0]
-        Z = np.zeros((geom.nv, geom.nv), complex)
-        if not o.size:
-            return Z
-        vs = greens.via_sections()
-        Z[np.ix_(o, o)] = via_impedance([geom.vias[k] for k in o], [geom.via_spans[k] for k in o], greens.omega, vs,
-                                        np.ones(o.size, bool))
-        for k in o:
-            for q in o:
-                acc = sum(sa * sb * _radiation_constant(greens, la, lb)
-                          for la, sa in geom.via_ends[k] for lb, sb in geom.via_ends[q])
-                Z[k, q] -= acc / (greens.omega * EPS0)
-        return Z

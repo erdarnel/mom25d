@@ -40,9 +40,10 @@ currents equal the physical ones):
       g_e~ = y^e,  g_q~ = (y^h + k0^2 y^e) / k^2    (= 1/u for a half-space),
   the dual of formulation C: assembled by solver.assemble with gA = g_e,
   gV = g_q, times -eps0 / mu0.
-- Vertical currents (via segments, thick-metal side walls) in a section:
-  quasi-static Biot-Savart with images in the section's planes (the via
-  convention of solver.via_impedance).
+- Vertical currents in a section. Via segments: endless filament less the
+  layered field of the charge at the end on a metal level (_ViaKernel,
+  decision 102); a via through the opening has a part in both sections. Side
+  walls of thick metal: quasi-static Biot-Savart with images in the planes.
 
 Copper inside an opening (decision 91): leave it out of the aperture region
 (a hole) and do not mesh it. The closure of the whole level is PEC on both
@@ -78,7 +79,7 @@ from scipy.special import hankel2
 from .bessel import j0, jv
 from .backref import BackRef
 from .constants import C0, EPS0, MU0
-from .greens import _csqrt_re_pos, _gauss_panels
+from .greens import _csqrt_re_pos, _gauss_panels, _graded_panels
 from .integrals import TRI3_BARY, TRI3_W, TRI7_BARY, TRI7_W, quad_points
 from .layered import _Pair, _ZeroPair
 
@@ -212,9 +213,7 @@ def _path(k0, kmax_r, tmin, rho_max, order=12):
     kr1 = t + 1j * a * np.sin(np.pi * t / T)
     dk1 = w * (1 + 1j * a * np.pi / T * np.cos(np.pi * t / T))
     kmax = max(40 * kmax_r, 20.0 / tmin, T * 1.5)
-    dk = min(np.pi / rho_max, 0.5 / tmin, kmax_r)
-    n2 = int(np.ceil((kmax - T) / dk))
-    t2, w2 = _gauss_panels(T, kmax, n2, 8)
+    t2, w2 = _graded_panels(T, kmax, min(np.pi / rho_max, 0.5 / tmin), kmax_r)
     return (kr1, dk1, False), (t2.astype(complex), w2.astype(complex), True)
 
 
@@ -254,6 +253,34 @@ class _CouplingKernel:
     def __call__(self, rho):
         S = self._spl(rho)
         return S[..., 0], S[..., 1]
+
+
+class _ViaKernel:
+    """H_phi(rho) at the aperture plane of 1 A that flows from metal level `src` down (up) to the plane.
+
+    On the transmission line of the TM waves a uniform vertical current is the current I_p = kr^2 / (kr^2 - k^2) all along
+    its length, in space the field k H1(2)(k rho) / 4j of an endless filament, and a shunt source -I_p at its end on the
+    level. That one is the displacement current of the end charge. It has to go through the dielectrics as that of the copper's
+    charges does (`_CouplingKernel`), or loops of magnetic current round a via keep a charge, i.e. a capacitor in series
+    with the via."""
+
+    def __init__(self, sec, k0, src, side, dz, k, rho, path, c):
+        sign = -1.0 if side == "up" else 1.0
+
+        def rest(kr):
+            Ie = sign * _plane_currents(sec, kr, k0, src, side)[1]
+            return ((kr**2 / (kr**2 - k**2) * Ie - c * np.exp(-kr * dz)) / kr)[None]
+
+        with np.errstate(divide="ignore", invalid="ignore"):
+            static = np.where(rho > 0, (1 - dz / np.hypot(rho, dz)) / (2 * np.pi * rho), 0.0)
+        self.k, self.dz = k, dz
+        self.end = CubicSpline(rho, _hankel(rho, rest, path, 1)[0] + c * static)
+
+    def filament(self, rho):
+        return self.k / 4j * hankel2(1, self.k * rho)
+
+    def __call__(self, rho):
+        return self.filament(rho) - self.end(rho)
 
 
 class ApertureKernels:
@@ -305,7 +332,7 @@ class ApertureKernels:
             S_q = S_q + cq * f + res[1]
             c_e, c_q = c_e + ce, c_q + cq
             # coupling kernels for the metal levels of this section
-            kern = {}
+            kern, vkern = {}, {}
             zp = 0.0 if side == "up" else float(sec.z[-1])
             for name in levels.get(side, []):
                 src = sec.metals[name]
@@ -328,7 +355,10 @@ class ApertureKernels:
                 ha = ra - ca * dz / (2 * np.pi * R**3)
                 hs = rs - cs * s2 / (2 * np.pi)
                 kern[name] = _CouplingKernel(dz, rho, ha, hs)
-            self.sides[side] = dict(section=s, stack=sec, kern=kern, zp=zp)
+                between = sec.layers[:src] if side == "up" else sec.layers[src:]
+                k_v = k0 * np.sqrt(dz / sum(d.t / (d.eps_r * (1 - 1j * d.tand)) for d in between))
+                vkern[name] = _ViaKernel(sec, k0, src, side, dz, k_v, rho, path, (ca - cs) * (1.0 if side == "up" else -1.0))
+            self.sides[side] = dict(section=s, stack=sec, kern=kern, vkern=vkern, zp=zp)
         self.self_pair = _Pair(0.0, c_e, c_q, 0.0, CubicSpline(rho, np.stack([S_e, S_q], -1)),
                                CubicSpline(rho, np.zeros_like(rho, dtype=complex)))
         # thick plane: slot filled with the dielectric between the two planes
@@ -477,7 +507,7 @@ class ApertureModel:
         z["gnd"] = 0.0
         for k, g in enumerate(getattr(m, "via_segments", [])):
             v = m.vias[g["via"]]
-            out.append((m.n_basis + k, np.array([v.xy]), np.ones(1), z[g["bottom"]], z[g["top"]], -1.0))
+            out.append((m.n_basis + k, np.array([v.xy]), np.ones(1), z[g["bottom"]], z[g["top"]], -1.0, (g["bottom"], g["top"])))
         if getattr(m, "n_walls", 0):
             w = np.nonzero(m.wall)[0]
             zl = np.array([st.level_z(n) for n in m.layer_names])
@@ -487,7 +517,7 @@ class ApertureModel:
             for i, e in enumerate(w):
                 pts = p0[i] + fr[:, None] * (p1[i] - p0[i])
                 out.append((e, pts, np.full(4, m.edge_len[e] / 4), min(za[i], zb[i]), max(za[i], zb[i]),
-                            1.0 if zb[i] > za[i] else -1.0))
+                            1.0 if zb[i] > za[i] else -1.0, ()))
         return out
 
     @staticmethod
@@ -600,14 +630,16 @@ class ApertureModel:
         z0 = zlo if side == "up" else zhi
         vert = []
         for v in (self._vert if self.VERTICAL else []):
-            idx, xy, wv, za, zb, sg = v
-            if za < zlo - 1e-12 or (zhi is not None and zb > zhi + 1e-12):
+            idx, xy, wv, za, zb, sg, ends = v
+            # a via through the opening: its part in this section
+            za, zb = max(za, zlo), zb if zhi is None else min(zb, zhi)
+            if zb - za < 1e-12:
                 continue
             if zhi is None:  # open section: decays like a dipole
                 dmin, _ = tree_a.query(xy)
                 if dmin.min() > self.CUT_DZ * (zb - zlo) + 2 * sza.max():
                     continue
-            vert.append(v)
+            vert.append((idx, xy, wv, za, zb, sg, ends))
         cols = np.unique(np.concatenate([bm[src][bm[src] >= 0] for _, src in work] +
                                         [np.array([v[0] for v in vert], int)] + [np.zeros(0, int)]))
         colmap = -np.ones(n_main, int)
@@ -621,21 +653,34 @@ class ApertureModel:
             R = P[:, None, :, :] - Va[:, :, None, :]  # (nta,3,7,2) r_k - a_i
             sec_k = [k for zb_, zt_, k in K.stack.via_sections(K.freq) if abs(zb_ - zlo) < 1e-12]
             k_tem = sec_k[0] if sec_k else None
-            for idx, xy, wv, za, zb, sg in vert:
-                full = zhi is not None and abs(za - zlo) < 1e-12 and abs(zb - zhi) < 1e-12
+            tem = (lambda rho: k_tem / 4j * hankel2(1, k_tem * rho)) if k_tem is not None and self.TEM_DYNAMIC else (lambda rho: 1 / (2 * np.pi * rho))
+            charges = {}  # level -> [(column, sign, segment, its end)]
+            for idx, xy, wv, za, zb, sg, ends in vert:
+                fields = []  # (sign, field) of endless filaments
+                if ends:  # a via: current from its upper end to the plane less that from its lower end to the plane
+                    for end, name, z, sign in (("top", ends[1], zb, 1.0), ("bottom", ends[0], za, -1.0)):
+                        sign = sign if side == "up" else -sign
+                        if abs(z - z0) < 1e-12:
+                            continue
+                        if zhi is not None and abs(z - (zhi if side == "up" else zlo)) < 1e-12:  # on to the other plane: parallel-plate TEM
+                            fields.append((sign, tem))
+                        else:
+                            fields.append((sign, S["vkern"][name].filament))
+                            charges.setdefault(name, []).append((colmap[idx], -sg * sign, m.via_segments[idx - m.n_basis], end))
+                else:
+                    fields.append((1.0, lambda rho: self._hphi(rho, za, zb, z0, zlo, zhi)))
+                rad = 0.5 * m.vias[m.via_segments[idx - m.n_basis]["via"]].drill if ends else 0.0
                 Hv = 0.0
                 for p, wp in zip(xy, wv):
                     d = P - p  # (nta,7,2)
-                    rho = np.hypot(d[..., 0], d[..., 1])
-                    if full:  # parallel-plate TEM: H = k I / (4j) H1(2)(k rho) (-> I / (2 pi rho))
-                        h = (k_tem / 4j * hankel2(1, k_tem * rho) if (k_tem is not None and self.TEM_DYNAMIC)
-                             else 1 / (2 * np.pi * rho))
-                    else:
-                        h = self._hphi(rho, za, zb, z0, zlo, zhi)
+                    rho = np.maximum(np.hypot(d[..., 0], d[..., 1]), 1e-9)
+                    h = sum(sign * f(rho) for sign, f in fields) * np.minimum(1.0, (rho / max(rad, 1e-9)) ** 2)
                     phi = np.stack([-d[..., 1], d[..., 0]], -1) / rho[..., None]  # z x rho_hat
                     Hv = Hv + (sg * wp * W * h)[..., None] * phi
                 vals = cAa * np.einsum("tkd,tikd->ti", Hv, R)
                 np.add.at(D[:, colmap[idx]], ba[okA], vals[okA])
+            for name, own in charges.items():
+                self._end_add(g, S["vkern"][name], own, D)
         up = np.isin(cols, [v[0] for v in vert])
         for part in (up, ~up):  # apart: the entries of vias are thousands of times larger than those of the metal
             if part.any():
@@ -645,21 +690,64 @@ class ApertureModel:
         Dc = sp.csr_matrix(D)
         return sp.csr_matrix((Dc.data, cols[Dc.indices], Dc.indptr), shape=(am.n_basis, n_main))
 
-    def _near_values(self, Va, Aa, sza, Vs, As, szs, kern, pt, ps):
-        """(npairs, 3, 3) sum_k sum_l w_k w_l (r_k - a_i) . G . (r'_l - b_j)
-        over the near pairs (pt[p], ps[p]). The kernel varies over a length of at least hypot(dz, distance between the triangles):
-        each triangle is cut into parts of at most FINE_FRAC x that, 7 points each (decision 75)."""
-        from . import _fast
+    def _end_add(self, g, kern, own, D):
+        """Add the fields of the end charges of vias on one metal level to D; own: (column, factor, segment, "top" or "bottom").
 
-        ut, inv_t = np.unique(pt, return_inverse=True)
-        us, inv_s = np.unique(ps, return_inverse=True)
-        d = np.linalg.norm(Va[pt].mean(1) - Vs[ps].mean(1), axis=1) - 0.6 * (sza[pt] + szs[ps])
-        width = np.hypot(kern.dz, np.maximum(d, 0))
+        The charge lies on the triangles where the current enters, as in `solver.assemble`, and is integrated with the rules of
+        the copper's charges: the two have to cancel in loops of magnetic current."""
+        import scipy.sparse as sp
+
+        from . import _fast
+        from .solver import via_charge
+
+        Va, Aa, ba, cAa, sza = g["tri"]
+        Vm, Am, _, _, szm = self.main
+        tris = [s[e + "_tris"] for _, _, s, e in own]
+        src, inv = np.unique(np.concatenate(tris), return_inverse=True)
+        q = np.concatenate([f * np.broadcast_to(via_charge(s.get(e + "_share"), Am[t]), t.shape) for t, (_, f, s, e) in zip(tris, own)])
+        Q = sp.csr_matrix((q, (inv, np.repeat([c for c, _, _, _ in own], [t.size for t in tris]))), shape=(src.size, D.shape[1]))
+        nta, okA = len(Va), ba >= 0
+        nq = np.array([7 * 4**L for L in range(self.FINE_LEVEL + 1)], np.int64)
+        x, c = np.ascontiguousarray(kern.end.x, float), np.ascontiguousarray(kern.end.c, complex)
+        for s0 in range(0, src.size, 256):
+            sel = src[s0:s0 + 256]
+            pt, ps = (i.ravel() for i in np.indices((nta, sel.size)))
+            la, ls = self._levels(Va, sza, Vm[sel], szm[sel], kern.dz, pt, ps)
+            tp, tw, start = _rules(Va, Aa, np.unique(la))
+            sp_, sw, sstart = _rules(Vm[sel], Am[sel], np.unique(ls))
+            if _fast.ENABLED:
+                val = _fast.aperture_end(nta, sel.size, la, ls, start, nq, tp, tw, sstart, sp_, sw, np.ascontiguousarray(Va), x, c)
+            else:
+                val = np.zeros((nta, 3, sel.size), complex)
+                for t, s, a, b in zip(pt, ps, la, ls):
+                    ia, ib = start[a] + nq[a] * t + np.arange(nq[a]), sstart[b] + nq[b] * s + np.arange(nq[b])
+                    d = tp[ia][:, None] - sp_[ib][None]
+                    rho = np.maximum(np.hypot(d[..., 0], d[..., 1]), 1e-12)
+                    h = kern.end(rho) / rho * sw[ib]
+                    H = np.stack([-(h * d[..., 1]).sum(1), (h * d[..., 0]).sum(1)], -1)
+                    val[t, :, s] = np.einsum("k,kd,ikd->i", tw[ia], H, tp[ia][None] - Va[t][:, None])
+            E = sp.csr_matrix((np.ones(okA.sum()), (ba[okA], np.nonzero(okA.ravel())[0])), shape=(len(D), 3 * nta)) @ (cAa[:, :, None] * val).reshape(3 * nta, -1)
+            D += (Q[s0:s0 + 256].T @ E.T).T
+
+    def _levels(self, Va, sza, Vs, szs, dz, pt, ps):
+        """Fine rules (_rules) for the pairs (pt[p], ps[p]). The kernel varies over a length of at least hypot(dz, distance between the
+        triangles): each triangle is cut into parts of at most FINE_FRAC x that, 7 points each (decision 75)."""
+        d = np.linalg.norm(Va.mean(1)[pt] - Vs.mean(1)[ps], axis=1) - 0.6 * (sza[pt] + szs[ps])
+        width = np.hypot(dz, np.maximum(d, 0))
 
         def rule(size):
             x = np.maximum(size / (self.FINE_FRAC * width), 1.0)
             return np.clip(np.ceil(np.log2(x)), 0, self.FINE_LEVEL).astype(np.int64)
-        la, ls = rule(sza[pt]), rule(szs[ps])
+        return rule(sza[pt]), rule(szs[ps])
+
+    def _near_values(self, Va, Aa, sza, Vs, As, szs, kern, pt, ps):
+        """(npairs, 3, 3) sum_k sum_l w_k w_l (r_k - a_i) . G . (r'_l - b_j)
+        over the near pairs (pt[p], ps[p])."""
+        from . import _fast
+
+        ut, inv_t = np.unique(pt, return_inverse=True)
+        us, inv_s = np.unique(ps, return_inverse=True)
+        la, ls = self._levels(Va, sza, Vs, szs, kern.dz, pt, ps)
         nq = np.array([7 * 4**L for L in range(self.FINE_LEVEL + 1)], np.int64)
         tp, tw, start = _rules(Va[ut], Aa[ut], np.unique(la))
         sp_, sw, sstart = _rules(Vs[us], As[us], np.unique(ls))

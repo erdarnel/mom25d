@@ -69,6 +69,10 @@ class OpeningInterp:
                     for k in side["kern"].values():
                         h += [2 * np.pi * (r**2 + k.dz**2) * a for a in k(r)]
                         wh += [low, low]
+                    if self.model._vert:
+                        for k in side["vkern"].values():
+                            h.append(2 * np.pi * r * k(r))
+                            wh.append(low * np.maximum(1.0, np.abs(h[-1])))
                     k_tem = sections[side["section"]][2]
                     if k_tem is not None and self.model._vert:
                         h.append(0.5 * np.pi / 1j * k_tem * r * hankel2(1, k_tem * r))

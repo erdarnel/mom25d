@@ -107,9 +107,6 @@ class _ViaRows:
         self.Zb, self.Zv = self.wave.extended(greens, IVpad)
         return np.zeros((nv, nb), complex), np.zeros((nv, nv), complex), np.zeros((nb + nv, 0), complex), np.zeros((0, 0), complex)
 
-    def quasi_static(self, greens, IVpad, zs=0.0):
-        return 0.0
-
 
 class _At:
     """What a sweep needs of a kernel object at an interpolated frequency."""
@@ -142,7 +139,7 @@ class BoxInterp:
             return "box open at the top"
         if getattr(m, "n_frills", 0) or getattr(m, "n_ap", 0) or st.planes:
             return "inner planes"
-        if m.n_vias and not (solver.vias_full and solver.via_wave().on.all()):
+        if m.n_vias and not solver.vias_full:
             return "quasi-static vias"
         if st.dispersive:
             return "permittivity changes with frequency"

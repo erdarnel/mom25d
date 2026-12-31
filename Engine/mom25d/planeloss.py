@@ -209,8 +209,9 @@ class PlaneLoss:
     def _via_field(self, pts, z, zlo, zhi):
         """(2, points, vertical unknowns): H of 1 A along each."""
         out = np.zeros((2, len(pts), self.vert.size))
-        for idx, xy, wv, za, zb, sg in self.model._vert:
-            if idx not in self.col or za < zlo - 1e-12 or (zhi is not None and zb > zhi + 1e-12):
+        for idx, xy, wv, za, zb, sg, _ in self.model._vert:
+            za, zb = max(za, zlo), zb if zhi is None else min(zb, zhi)  # its part in this section
+            if idx not in self.col or zb - za < 1e-12:
                 continue
             for p, w in zip(xy, wv):
                 d = pts - p

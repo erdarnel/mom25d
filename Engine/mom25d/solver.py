@@ -125,7 +125,7 @@ def via_inductance(vias, h, k=0.0, spans=None):
     return L
 
 
-def via_impedance(vias, spans, omega, sections, open_seg=None, box=None):
+def via_impedance(vias, spans, omega, sections, box=None):
     """Impedance matrix [ohm] of the vertical via currents (vector-potential
     part), for via segments in a stack split into sections by PEC planes.
 
@@ -147,14 +147,6 @@ def via_impedance(vias, spans, omega, sections, open_seg=None, box=None):
     real part is power lost to the (infinite) plane cavity. Self terms use
     rho = drill / 2.
 
-    open_seg : bool per segment (Mesh.via_open_crossings): the segment passes a
-    plane inside one of its apertures. Its field there is not that of a via
-    between solid plates (no TEM radial wave into an infinite plane pair at
-    that point; the opening's magnetic currents carry the coupling to the
-    plates around it), so it is not split per section: quasi-static partial
-    inductance over its whole span with an image in the plane below it,
-    coupled only to other such segments (decision 36).
-
     box : BoxedGreens of a shielding box: the TEM kernel becomes the box's (mode sum, with its resonances),
     evanescent and quasi-static parts add the nearest images in the side walls.
     """
@@ -169,14 +161,13 @@ def via_impedance(vias, spans, omega, sections, open_seg=None, box=None):
     spans = np.asarray(spans, float).reshape(-1, 2)
     nv = len(spans)
     Z = np.zeros((nv, nv), complex)
-    op = np.zeros(nv, bool) if open_seg is None else np.asarray(open_seg, bool)
     images = [] if box is None else box.image_offsets(xy, 1)
     for zb, zt, k in sections:
         plane = np.isfinite(zb)
         zb = zb if plane else 0.0
         a1 = np.clip(spans[:, 0], zb, zt) - zb  # piece in local coordinates
         a2 = np.clip(spans[:, 1], zb, zt) - zb
-        on = np.nonzero((a2 - a1 > 1e-12 * (zt - zb)) & ~op)[0]
+        on = np.nonzero(a2 - a1 > 1e-12 * (zt - zb))[0]
         if not on.size:
             continue
         a1, a2, r = a1[on], a2[on], rho[np.ix_(on, on)]
@@ -208,14 +199,6 @@ def via_impedance(vias, spans, omega, sections, open_seg=None, box=None):
                     K = K + sg * kv(0, np.multiply.outer(ri[np.ix_(on, on)], qn))
                 Zs = Zs + 1j * omega * MU0 / (np.pi * d) * np.einsum("ijn,in,jn->ij", K, c, c)
         Z[np.ix_(on, on)] += Zs
-    o = np.nonzero(op)[0]
-    if o.size:  # through an opening: one piece over the whole span, image in the plane below
-        zref = spans[o, 0].min()
-        p1, p2 = spans[o, 0][:, None] - zref, spans[o, 1][:, None] - zref
-        q1, q2 = p1.T, p2.T
-        r = rho[np.ix_(o, o)]
-        L = _filament_mutual_z(p1, p2, q1, q2, r) + _filament_mutual_z(p1, p2, -q2, -q1, r)
-        Z[np.ix_(o, o)] += 1j * omega * L
     return Z
 
 
@@ -449,8 +432,6 @@ class AssemblyGeometry:
             self.via_spans = None
             if all(via_z.get(n) is not None for g in segs for n in (g["top"], g["bottom"])):
                 self.via_spans = [(via_z[g["bottom"]], via_z[g["top"]]) for g in segs]
-            # segments that pass a plane inside one of its apertures (decision 36)
-            self.via_open = mesh.via_open_crossings() if hasattr(mesh, "via_open_crossings") else None
 
 
 def assemble(mesh, greens, zs=0.0, block=32, near_factor=3.0, far_factor=10.0, geom=None, zs_via=None, wave=None,
@@ -566,7 +547,7 @@ def assemble(mesh, greens, zs=0.0, block=32, near_factor=3.0, far_factor=10.0, g
             Z[nb:, :nb], Z[nb:, nb:] = _via_blocks(geom, greens, IVpad, zv)
         else:
             Z[nb:, :nb], Zvv, U, S = wave.rows(greens, IVpad, zv)
-            Z[nb:, nb:] = Zvv + wave.quasi_static(greens, IVpad, zv)
+            Z[nb:, nb:] = Zvv
         Z[:nb, nb:] = Z[nb:, :nb].T
         if wave is not None and S.size:  # eliminate the linear functions
             SU = np.linalg.solve(S, U.T)
@@ -647,7 +628,7 @@ def _via_blocks(geom, greens, IVpad, zs=0.0):
     else:
         vs = getattr(greens, "via_sections", None)
         sections = vs() if vs is not None else [(0.0, greens.h, None)]
-        Zvv += via_impedance(geom.vias, geom.via_spans, omega, sections, getattr(geom, "via_open", None), box)
+        Zvv += via_impedance(geom.vias, geom.via_spans, omega, sections, box)
         lengths = np.array([z1 - z0 for z0, z1 in geom.via_spans])
     if zs:
         Zvv += np.diag([zs * l / (np.pi * v.drill) for l, v in zip(lengths, geom.vias)])

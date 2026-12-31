@@ -66,7 +66,7 @@ def test_layers_of_any_thickness():
         def ker(d):
             t = [(t1 + d) * mm, (t2 - d) * mm]
             st = Stackup([Dielectric(t[0], 3.5), Dielectric(t[1], 3.5), Dielectric(0.05 * mm, 3.5)], {"a": 1, "b": 2}, "air")
-            (spans, _), = section_pieces(st, [(0.0, st.z[1]), (st.z[1], st.z[2]), (0.0, st.z[2])], np.ones(3, bool)).values()
+            (spans, _), = section_pieces(st, [(0.0, st.z[1]), (st.z[1], st.z[2]), (0.0, st.z[2])]).values()
             assert len(spans) == 3
             return SectionKernels(f, st, spans, 0.01)
         S, R = ker(0.0), ker(round(t1, 6) - t1)  # R: the interface between moved by less than 1 nm to a whole number of pm

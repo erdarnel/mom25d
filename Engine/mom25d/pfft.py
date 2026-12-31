@@ -454,7 +454,8 @@ class PFFTOperator(HOperator):
             ok = (np.hypot(*(m.centroid[T] - w.xy[seg[Q]]).T) <= self.rnear + self.ext[T]) & np.isin(m.tri_layer[T], lev)
             self.vpairs[s] = T[ok], Q[ok]
         nve = self.nv
-        PW = sp.csr_matrix((np.concatenate(v), (np.concatenate(r), np.concatenate(c))), shape=(n * nx * ny, nve))
+        r, c, v = (np.concatenate([np.zeros(0, t)] + q) for q, t in ((r, np.int64), (c, np.int64), (v, float)))  # no pieces: vias between planes only
+        PW = sp.csr_matrix((v, (r, c)), shape=(n * nx * ny, nve))
         self.nk = self.nl + n
         self.PV = sp.block_diag([self.PV, PW], format="csr")
         self.div = sp.vstack([self.div, sp.hstack([sp.csr_matrix((nve, self.nb)), sp.identity(nve)])]).tocsr()

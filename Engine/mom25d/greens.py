@@ -60,6 +60,20 @@ def _gauss_panels(a, b, n_panels, order):
     return t, wt
 
 
+def _graded_panels(start, end, widest, k, order=8):
+    """Gauss nodes and weights on panels as wide as their distance from k, the last branch point, and at most `widest`.
+
+    Equal panels no wider than k itself need 755 000 nodes for a 14-um stack with a 0.5-um layer at 10 GHz (30 s) and ten
+    times as many at 1 GHz, these 62 000 for the same kernels (1e-9)."""
+    edges = [start]
+    while edges[-1] < end:
+        edges.append(min(end, edges[-1] + min(widest, edges[-1] - k)))
+    x, w = np.polynomial.legendre.leggauss(order)
+    edges = np.array(edges)
+    half = 0.5 * np.diff(edges)[:, None]
+    return (edges[:-1, None] + half * (1 + x)).ravel(), (half * w).ravel()
+
+
 def _csqrt_re_pos(z):
     s = np.sqrt(z)
     return np.where(s.real < 0, -s, s)
@@ -147,9 +161,7 @@ class GroundedSlabGreens:
         dk1 = w * (1 + 1j * a * np.pi / T * np.cos(np.pi * t / T))
 
         kmax = max(40 * k1r, 20.0 / h, T * 1.5)
-        dk = min(np.pi / self.rho_max, 0.5 / h, k1r)  # panel width
-        n2 = int(np.ceil((kmax - T) / dk))
-        t2, w2 = _gauss_panels(T, kmax, n2, 8)
+        t2, w2 = _graded_panels(T, kmax, min(np.pi / self.rho_max, 0.5 / h), k1r)
         self._kr_c, self._w_c = kr1, dk1
         self._kr_r, self._w_r = t2, w2.astype(complex)
         self.kmax = kmax

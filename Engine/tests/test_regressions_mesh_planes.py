@@ -1,7 +1,6 @@
 """Regression tests for decisions 36-38 (2026-10-15): tri-mesh area bound, graded interiors, gap ports on a line
 over a plane opening with port vias passing through the opening.   pytest -q Engine/tests/test_regressions_mesh_planes.py"""
 import numpy as np
-import pytest
 from shapely.geometry import Point, box
 
 from mom25d import Dielectric, GHz, Layout, Solver, Stackup, mm
@@ -87,8 +86,6 @@ def test_gap_ports_over_plane_opening():
     assert abs(S[0, 1] - S[1, 0]) < 1e-4
 
 
-@pytest.mark.xfail(reason="decision 37 open point: an opening over a whole model does not reproduce the model "
-                          "without the plane", strict=False)
 def test_full_opening_matches_no_plane():
     """An opening over all the copper (+1 mm) should give the line without L2 (same layout, L2 and L1 merged into
     one 200 um dielectric to L3)."""

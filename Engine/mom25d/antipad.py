@@ -349,9 +349,8 @@ class FrillModel:
         if self._sec is None:
             from .viawave import SectionKernels, section_pieces
 
-            st, nv = self.stack, len(geom.via_spans)
-            op = np.zeros(nv, bool) if geom.via_open is None else np.asarray(geom.via_open, bool)
-            pieces = section_pieces(st, geom.via_spans, ~op)
+            st = self.stack
+            pieces = section_pieces(st, geom.via_spans)
             self._sec = pieces, {s: SectionKernels(omega / (2 * np.pi), st.section_stack(s), sp, None) for s, (sp, _) in pieces.items()}
         return self._sec
 

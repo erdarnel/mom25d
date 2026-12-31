@@ -103,7 +103,7 @@ def cavity_leakage(solver, x, freq):
     lo = np.array([z[g["bottom"]] for g in segs])
     hi = np.array([z[g["top"]] for g in segs])
     w = 2 * np.pi * freq
-    # vias passing a plane inside one of its openings launch no wave between solid plates there (decision 36)
+    # vias passing a plane inside one of its openings launch no wave between solid plates there
     vo = m.via_open_crossings() if hasattr(m, "via_open_crossings") else None
     open_seg = np.zeros(len(segs), bool) if vo is None or len(vo) != len(segs) else np.asarray(vo, bool)
     out = []
