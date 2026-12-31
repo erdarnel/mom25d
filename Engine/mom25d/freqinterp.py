@@ -30,7 +30,7 @@ class FreqInterp:
     step     : anchor spacing [Hz] (anchors span the requested band evenly);
                None: 0.35 c / (k_ratio D), D the largest distance between
                basis functions (~2 GHz for a 37 mm layout on RO4350B)
-    order    : interpolation order (3 = cubic, 4 anchors per point)
+    order    : interpolation order, order + 1 anchors per point; None: 5, or 3 for bands up to NARROW steps wide (decision 104)
     k_ratio  : phase-extraction wavenumber k_e = k_ratio * k0; None picks
                sqrt(eps_eff) of a quasi-static estimate for the stack
     check    : fill the first frequency that lies between anchors (at least
@@ -38,7 +38,9 @@ class FreqInterp:
                relative interpolation error of Z
     """
 
-    def __init__(self, step=None, order=3, k_ratio=None, check=False, block=1024, dtype=None):
+    NARROW = 0.6
+
+    def __init__(self, step=None, order=None, k_ratio=None, check=False, block=1024, dtype=None):
         self.step, self.order, self.k_ratio, self.check, self.block = step, order, k_ratio, check, block
         self.dtype = dtype  # None: complex128 if it fits, else complex64
         self.solver = None
@@ -73,6 +75,8 @@ class FreqInterp:
         if self.step is None:
             ext = np.ptp(pos, axis=0)
             self.step = 0.35 * C0 / (max(self.k_ratio, 1.0) * float(np.linalg.norm(ext)))
+        if self.order is None:
+            self.order = 3 if hi - lo <= self.NARROW * self.step else 5
         n = max(self.order + 1, int(np.ceil((hi - lo) / self.step - 1e-9)) + 1)
         self.anchors = np.linspace(lo, hi, n) if hi > lo else lo + self.step * (np.arange(n) - n // 2)
         # The phase factor keeps the charges of a current loop from cancelling exactly, which counts where omega is small: closer

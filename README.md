@@ -812,7 +812,7 @@ frequency point (86 of 106 s at N = 8980), but Z varies smoothly with
 frequency once its 1/(jω) term and the propagation phase between basis
 functions are taken out. `sweep(freqs, interp=FreqInterp())` fills Z only
 at evenly spaced anchor frequencies (closer at the low end) and interpolates W = jω Z e^{+jk_e R}
-(cubic, the 4 nearest anchors; k_e = √εeff k₀) in between:
+(order 5, the 6 nearest anchors, or order 3 in narrow bands; k_e = √εeff k₀) in between:
 
 ```python
 res = sol.sweep(np.linspace(1, 15, 57) * GHz, interp=FreqInterp(check=True))
@@ -821,7 +821,7 @@ res = sol.sweep(np.linspace(1, 15, 57) * GHz, interp=FreqInterp(check=True))
 - Anchor spacing defaults to 0.35 c / (√εeff · layout size), ~2 GHz for a
   37 mm layout. `check=True` fills one in-between frequency exactly too and
   prints the relative error of Z.
-- Only the 4 anchors in use are kept, in complex128 if they fit in half
+- Only the anchors in use are kept, in complex128 if they fit in half
   the free memory, else complex64 (~5e-5 in S at the low end of the band).
 - Accuracy vs exact sweeps (max |ΔS| over the band): notch filter 1–9 GHz
   2.4e-4. Exact at anchors. At N ≈ 9000, 57 points took 35 min instead of

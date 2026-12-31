@@ -74,3 +74,27 @@ def test_auto_interp_default():
     few = sol.sweep(np.array([2, 4]) * GHz)  # 2 points: exact
     many = sol.sweep(np.linspace(2, 4, 9) * GHz)  # 9 points, 4 anchors: interpolated
     np.testing.assert_allclose(many.S[[0, -1]], few.S, atol=1e-6)  # band edges are anchors
+
+
+def test_default_order_with_vias():
+    """Line in a stitched pour, 1-30 GHz: order 3 was off by up to 3e-3 between the anchors, from the block of vias among themselves."""
+    from mom25d import Dielectric, Stackup
+
+    lay = Layout()
+    lay.add_rect(-2.75 * mm, -0.15 * mm, 2.75 * mm, 0.15 * mm)
+    for s in (1, -1):
+        lo, hi = sorted((0.4 * s, 1.1 * s))
+        lay.add_rect(-2.75 * mm, lo * mm, 2.75 * mm, hi * mm)
+        for x in np.arange(-2.5, 2.6, 0.7):
+            lay.add_via(x * mm, 0.75 * s * mm, 0.15 * mm, pad=0.2 * mm)
+    for name, s in (("1", -1), ("2", 1)):
+        lay.add_via_port(name, lay.add_via(2.6 * s * mm, 0, 0.1 * mm, pad=0.12 * mm))
+    st = Stackup([Dielectric(0.4 * mm, 4.0, 0.002)], {"top": 1})
+    s = Solver(lay.mesh(0.3 * mm, 0.08 * mm, kind="tri"), st, verbose=False, method="dense")
+    f = np.linspace(1, 30, 30) * GHz
+    fi = FreqInterp()
+    got = s.sweep(f, interp=fi).S
+    assert fi.order == 5 and fi.n_fills <= 10
+    e = np.abs(got[1::4] - s.sweep(f[1::4], interp=None).S).max()
+    assert e < 3e-4
+    assert FreqInterp().setup(s, np.linspace(10, 11, 30) * GHz).order == 3

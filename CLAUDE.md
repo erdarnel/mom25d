@@ -1420,6 +1420,9 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     - Caged via through two planes, |S11| (linear) at 20 / 30 GHz, Palace 0.253 / 0.276: 0.252 / 0.282, S21 phase +1.3 / +2.1 deg (copper cells 0.12 mm: +0.9 / +1.4); `antipad=` 0.254 / 0.281, +0.6 / +0.8 deg. Opening cells of 0.25 / 0.1 to 0.08 / 0.02 mm change S by less than 0.006 up to 60 GHz. 8 filaments: 0.250 / 0.278, same phase.
     - Two vias 0.8 mm apart through one oblong opening (1.2 x 2.0 mm) in each of two planes, 10 cage vias, |S11| (linear) at 10 / 20 / 30 GHz: differential 0.082 / 0.135 / 0.126 (Palace 0.086 / 0.138 / 0.127), common 0.338 / 0.554 / 0.627 (0.338 / 0.543 / 0.623). Two round `antipad=` instead: 0.073 / 0.119 / 0.109, 0.318 / 0.518 / 0.593.
       0.3.0 with the openings: 0.758 / 0.291 / 0.015, 0.612 / 0.417 / 0.688.
+104. **Interpolated sweeps of the dense solver: order 5** (2026-12-31; `FreqInterp(order=None)`, test `test_default_order_with_vias`). With the default step and order 3 small models with vias had |dS| 1e-3 to 5e-3, once 2e-2, between the anchors (25 random boards, 0.1-30 GHz, against every frequency filled).
+    - The block of vias among themselves is the weak one (error 3e-4 to 8e-4, metal 1e-5): no phase is taken out of it (decision 21). Two more anchors per point: |dS| 3e-3 -> 4.5e-5 and 1.5e-3 -> 1.1e-5 with 7 instead of 5 fills; 15 mm line with 154 vias, N 2465: 2e-4 -> 3e-5 with 11 fills either way, same time.
+    - Bands up to 0.6 of a step wide keep order 3 (4 fills, |dS| 2e-7).
 
 ## Validation baseline (keep these numbers when changing things)
 
