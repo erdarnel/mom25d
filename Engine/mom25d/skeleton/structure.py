@@ -54,7 +54,8 @@ from ..layered import Dielectric, Stackup
 from ..mesh import Layout, Via
 from ..solver import Solver
 from .chipmesh import ChipMesh
-from .quadmesh import quad_mesh
+from .ladders import parts
+from .quadmesh import hole_points, pair_triangles, quad_mesh, triangle_sides, triangulate
 from .solver import PortSource, SkeletonSolver
 
 UM = 1e-6
@@ -75,6 +76,9 @@ FIELD_DRILL = 3.6  # largest barrel diameter in a via field
 JOINT_DRILL = 1.0  # diameter of the joints between the sheets of a metal
 THIN = 0.2  # a single sheet is good for metal up to this thickness, in units of the gap to the metal below
 JOINT_CLEARANCE = 5.0  # a barrel belongs to a metal if it is closer than this to one of its cells
+FILM_GAP = 0.5  # metals closer than this share one mesh where they lie on top of each other; 0: never
+FILM_ON_LINE = 0.03  # a node of a neighbouring mesh lies on the outline of the shared part within this
+FILM_DUST = 0.01  # parts narrower than twice this are dropped when metals are cut along each other
 
 
 def _require(what, **numbers):
@@ -255,6 +259,103 @@ def _joint_places(centres, taken, spacing):
         places.append(centres[k])
         distance = np.minimum(distance, np.hypot(*(centres - centres[k]).T))
     return places
+
+
+def _open_sides(xy, tri):
+    """Sides of one triangle only: the outline of a mesh."""
+    sides, count = np.unique(triangle_sides(tri), axis=0, return_counts=True)
+    return sides[count == 1]
+
+
+def _without_dust(shape):
+    """A shape without parts narrower than 2 FILM_DUST, which cuts along another metal leave behind."""
+    opened = shape.buffer(-FILM_DUST, join_style=2).buffer(FILM_DUST, join_style=2)
+    return unary_union(parts(opened.intersection(shape)))
+
+
+def _shared_mesh(piece, borders, cell):
+    """Mesh of a part that two metals share, with the nodes that the meshes beside it have on its outline.
+
+    piece   : shapely polygon in um
+    borders : (n, 2, 2) sides of the neighbouring meshes that lie on the outline of the piece. They become sides of
+              this mesh as they are; the rest of the outline, which has no mesh beside it, is divided anew.
+    Returns nodes, triangles and the cell number of every triangle.
+    """
+    def key(xy):
+        return round(float(xy[0]), 5), round(float(xy[1]), 5)
+
+    points, number, segments = [], {}, []
+
+    def node(xy):
+        if key(xy) not in number:
+            number[key(xy)] = len(points)
+            points.append(np.asarray(xy, float))
+        return number[key(xy)]
+
+    free = piece.boundary
+    if len(borders):
+        segments += [(node(a), node(b)) for a, b in borders]
+        free = free.difference(shapely.union_all(shapely.linestrings(borders)).buffer(FILM_ON_LINE))
+    taken = np.array(points).reshape(-1, 2)
+    for line in shapely.get_parts(shapely.line_merge(free)):
+        if line.is_empty or (line.length < 4 * FILM_ON_LINE and not line.is_ring):
+            continue  # what the neighbours' sides miss of the outline by rounding
+        corners = np.array(line.coords)[:, :2]
+        if len(taken) and not line.is_ring:
+            for end in (0, -1):  # the free part begins at a node of a neighbour
+                distance = np.hypot(*(taken - corners[end]).T)
+                if distance.min() < 3 * FILM_ON_LINE:
+                    corners[end] = taken[distance.argmin()]
+        for a, b in zip(corners, corners[1:]):
+            n = max(1, int(np.ceil(np.hypot(*(b - a)) / cell)))
+            chain = [a + (b - a) * k / n for k in range(n)] + [b]
+            segments += [(node(p), node(q)) for p, q in zip(chain, chain[1:]) if key(p) != key(q)]
+    segments = np.array(segments)
+    if (np.bincount(segments.ravel()) % 2).any():
+        raise ValueError("the outline of the shared part is not closed")
+    x0, y0, x1, y1 = piece.bounds
+    nx, ny = max(1, round((x1 - x0) / cell)), max(1, round((y1 - y0) / cell))
+    x, y = np.meshgrid(x0 + (np.arange(nx) + 0.5) * (x1 - x0) / nx, y0 + (np.arange(ny) + 0.5) * (y1 - y0) / ny)
+    grid = np.c_[x.ravel(), y.ravel()]
+    grid = grid[shapely.contains_xy(piece.buffer(-0.4 * cell), *grid.T)]
+    holes = hole_points([np.array(ring.coords)[:-1, :2] for ring in piece.interiors])
+    xy, tri, lines = triangulate(np.array(points), segments, holes, grid)
+    return xy, tri, pair_triangles(xy, tri, lines)
+
+
+def _mesh_fault(shape, xy, tri):
+    """Reason why a joined mesh does not fit its metal, an empty string if it does."""
+    v = xy[tri]
+    area = abs(_cross(v[:, 1] - v[:, 0], v[:, 2] - v[:, 0])) / 2
+    if abs(area.sum() - shape.area) > max(1e-3 * shape.area, 5e-3 * shape.length):
+        return f"it covers {area.sum():.6g} um^2 instead of {shape.area:.6g} um^2"
+    if area.min() < 1e-7:
+        return "a triangle has no area"
+    sides, count = np.unique(triangle_sides(tri), axis=0, return_counts=True)
+    if count.max() > 2:
+        return "more than two triangles share a side"
+    inside = shapely.distance(shapely.points(xy[sides[count == 1]].mean(1)), shape.boundary).max()
+    if inside > 0.05:
+        return f"it has an open side {inside:.3g} um inside the metal"
+    return ""
+
+
+def _join_meshes(meshes):
+    """One mesh of several that have nodes at the same places on their common outlines."""
+    nodes, tris, cells, number = [], [], [], {}
+    n_cells = 0
+    for xy, tri, cell in meshes:
+        own = np.empty(len(xy), np.int64)
+        for k, place in enumerate(xy):
+            name = (round(float(place[0]), 5), round(float(place[1]), 5))
+            if name not in number:
+                number[name] = len(nodes)
+                nodes.append(place)
+            own[k] = number[name]
+        tris.append(own[tri])
+        cells.append(cell + n_cells)
+        n_cells += cell.max() + 1
+    return np.array(nodes), np.concatenate(tris), np.concatenate(cells)
 
 
 class Structure:
@@ -591,11 +692,17 @@ class Structure:
 
         nodes, tris, level, cells, names, extra = [], [], [], [], [], []
         thickness = []
-        for metal in metals:
+
+        def plain_mesh(metal, shape):
             ends = [(b.x, b.y, b.drill) for b in barrels if metal.name in (b.upper, b.lower)]
             size = ground_cell if metal.ground and ground_cell else cell
-            xy, tri, number = quad_mesh(shapes[metal.name], ends, edge=edge / UM, cell=size / UM,
-                                        largest=largest / UM, aspect=aspect, ground=metal.ground, signal=signal)
+            return quad_mesh(shape, ends, edge=edge / UM, cell=size / UM,
+                             largest=largest / UM, aspect=aspect, ground=metal.ground, signal=signal)
+
+        shared = self._film_meshes(metals, shapes, plain_mesh, cell / UM)
+        for metal in metals:
+            size = ground_cell if metal.ground and ground_cell else cell
+            xy, tri, number = shared[metal.name] if metal.name in shared else plain_mesh(metal, shapes[metal.name])
             number = np.unique(number, return_inverse=True)[1].ravel()
             longest = np.linalg.norm(xy[tri] - xy[np.roll(tri, 1, 1)], axis=2).max()
             if longest > 3 * max(largest / UM, size / UM):
@@ -633,6 +740,62 @@ class Structure:
         mesh.sources = [self._source(mesh, port, row, barrels, via_number) for port, row in zip(self.ports, rows)]
         mesh.signature = self._signature()
         return mesh
+
+    def _film_meshes(self, metals, shapes, plain_mesh, cell):
+        """Meshes of the metals that face another metal across a thin film: both get the same cells where they lie
+        on top of each other. Only then do the errors of their two large potentials cancel in the small difference
+        that is the capacitance of the film; with cells of their own it comes out too small, however fine they are.
+
+        The part that both share is meshed once, the rest of each metal as before, and the shared part takes the
+        nodes that the rest has on the common outline. Returns {metal name: (nodes, triangles, cells)}.
+        """
+        meshes, taken = {}, set()
+        ordered = sorted(metals, key=lambda metal: metal.z)
+        for k, upper in enumerate(ordered):
+            for lower in ordered[:k]:
+                gap = (upper.z - lower.z - lower.t) / UM
+                if not SAME_HEIGHT / UM <= gap < FILM_GAP:
+                    continue
+                both = shapes[lower.name].intersection(shapes[upper.name])
+                for between in ordered[:k]:  # a metal between the two screens them from each other
+                    if between.z > lower.z:
+                        both = both.difference(shapes[between.name])
+                both = _without_dust(both)
+                if not parts(both):
+                    continue
+                if _without_dust(shapes[lower.name].difference(both)).is_empty \
+                        and _without_dust(shapes[upper.name].difference(both)).is_empty:
+                    continue  # the same outline: the same mesh anyway
+                if {lower.name, upper.name} & taken:
+                    warnings.warn(f"the metals {lower.name!r} and {upper.name!r} face each other across a film of "
+                                  f"{gap:.3g} um, but one of them shares its cells with another metal already: "
+                                  "the capacitance between them comes out too small", stacklevel=3)
+                    continue
+                taken |= {lower.name, upper.name}
+                try:
+                    rest, borders, joined = {}, [], {}
+                    for metal in (lower, upper):
+                        left = _without_dust(shapes[metal.name].difference(both))
+                        if parts(left):
+                            xy, tri, number = rest[metal.name] = plain_mesh(metal, left)
+                            sides = xy[_open_sides(xy, tri)]
+                            borders.append(sides[shapely.distance(shapely.points(sides.mean(1)), both) < FILM_ON_LINE])
+                    borders = np.concatenate(borders) if borders else np.zeros((0, 2, 2))
+                    common = [_shared_mesh(piece, borders[shapely.distance(shapely.points(borders.mean(1)), piece)
+                                                          < FILM_ON_LINE], cell) for piece in parts(both)]
+                    for metal in (lower, upper):
+                        joined[metal.name] = _join_meshes(([rest[metal.name]] if metal.name in rest else []) + common)
+                        fault = _mesh_fault(shapes[metal.name], *joined[metal.name][:2])
+                        if fault:
+                            raise ValueError(f"the mesh of {metal.name!r} is not valid: {fault}")
+                except Exception as error:  # the metals then get meshes of their own, as before
+                    taken -= {lower.name, upper.name}
+                    warnings.warn(f"the metals {lower.name!r} and {upper.name!r} face each other across a film of "
+                                  f"{gap:.3g} um, but could not be given the same cells where they overlap "
+                                  f"({error}): the capacitance between them comes out too small", stacklevel=3)
+                else:
+                    meshes.update(joined)
+        return meshes
 
     def _source(self, mesh, port, row, barrels, via_number):
         """PortSource of a port from the numbers of its barrels."""

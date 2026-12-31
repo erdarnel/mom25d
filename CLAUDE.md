@@ -1257,6 +1257,12 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     - Thin films between two metals: C is a small difference of large potentials. If the cells of the two metals do not coincide, the 7 points per
       target triangle are too few (C off by up to 76 %). `Cells._film_pairs` divides such triangles up to four times. The sheets of one metal have the
       same mesh, there the errors cancel.
+    - More points are not enough for a film (issue #12): with cells of their own, C of a 50-nm film was 0.20 pF on the default mesh against 0.78 pF on
+      cells of 1 um, and `FILM = 0.25`, `MOST_DIVISIONS = 7` changed nothing. A cell of the larger plate that reaches beyond the edge of the smaller one
+      cannot hold the mirror charge, and the errors of two different meshes do not cancel. The outline of the smaller plate as lines in the larger mesh
+      left -6.5 % to +3.6 %. So `Structure._film_meshes` gives two metals closer than `FILM_GAP` the same cells where they overlap: the overlap is
+      meshed once (`_shared_mesh`), the rest of each metal by `quad_mesh`, and the shared part takes the rest's nodes on the common outline. A mesh
+      that fails `_mesh_fault` is dropped with a warning. One film per metal.
     - The sweep needs control points: interpolants of the same data can agree with each other and all be wrong. A sweep that stopped at the first
       agreement missed weakly coupled resonances by up to 0.33 in S, now 0.011. It is not `adaptive.py` because it picks several frequencies at a time,
       which are solved in parallel, and fits the whole matrix (Loewner) instead of a common denominator.

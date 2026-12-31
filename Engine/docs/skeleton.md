@@ -124,15 +124,20 @@ change. If two metals, or a metal and the ideal ground, are
 much closer to each other than the cells are long, the dense solver needs finer
 cells: its quadrature misses the peak of the field there.
 
-**Thin films.** Capacitors with films of 50 nm to 500 nm work with the default
-mesh if the larger plate extends beyond the smaller one by several micrometres:
-C is within 2 % of that on a fine mesh. With a small margin the mesh matters.
-The cells of the larger plate do not end at the edge of the smaller one, and C
-comes out too small. With a film of 40 nm and a margin of 0.6 um it is 4 % below
-the plate formula for 20 x 20 um and 18 % for 10 x 10 um. A mesh with
-`edge=0.3*um, cell=1.5*um, largest=2*um` reduces the latter to 3 %. The same
-happens where two conductors overlap on a few micrometres at a distance below
-1 um.
+**Thin films.** Two metals closer than 0.5 um (`structure.FILM_GAP`) get the
+same cells where they lie on top of each other: `mesh()` meshes the part that
+both share once, with cells of the size `cell`, and the rest of each metal as
+before. The capacitance of a film is the small difference of two large
+potentials, and their errors cancel only if both plates have the same cells.
+With cells of their own, a plate of 30 x 20 um over a film of 50 nm, on a plate
+that is 5 um larger on every side, gave 0.20 pF on the default mesh, 0.59 pF
+with `edge=1*um, cell=3*um` and 0.78 pF with cells of 1 um. With the same cells
+it is 0.76 to 0.78 pF on all of these meshes. If the shared mesh cannot be
+made, `mesh()` warns and the two metals keep cells of their own. A metal shares
+its cells with one other metal only: a second film on the same metal is named
+in a warning. From 0.5 um on, metals keep their own cells: where two conductors
+overlap on a few micrometres at a distance of 0.5 to 1 um, C can still come out
+too small on a coarse mesh.
 
 ## Speed
 

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Fixed, results change: thin films in `mom25d.skeleton`** (issue #12). Two metals closer than 0.5 um get the same cells where they lie on top of each other
+  (`structure.FILM_GAP`; 0 gives the meshes as before). With cells of their own, the capacitance of a film came out too small, and more so with a thinner film and a
+  larger plate below: 30 x 20 um over 50 nm, lower plate 5 um larger: 0.20 pF on the default mesh, 0.78 pF with cells of 1 um; now 0.76 to 0.78 pF on every
+  mesh. More integration points did not help (`cells.FILM`, `MOST_DIVISIONS`), and neither did the outline of the smaller plate as lines in the mesh of the larger one
+  (-6.5 % to +3.6 %). The tests that compare farad or henry now have `abs=0`: `pytest.approx` with `rel` alone keeps an absolute tolerance of 1e-12.
+
 ## 0.3.0 — 2026-12-31
 
 **Results change against 0.2.0 for nearly every model**, most of all with vias, plane openings, copper loss (`sigma=`) or ports inside the layout. Solve again
