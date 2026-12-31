@@ -81,7 +81,7 @@ def test_layers_of_any_thickness():
 
 
 def test_shunt_via_in_a_substrate_of_any_thickness():
-    """0.2 / 3 mm: the whole via used to vanish (|S21| 0.98 instead of 0.012 at 15 GHz)."""
+    """0.2 / 3 mm: the whole via used to vanish (|S21| 0.98 instead of 0.023 at 15 GHz, 0.015 before decision 105 with these cells)."""
     pytest.importorskip("numba")  # meshes without the triangle package too
     w, S = 0.15 * mm, []
     for h in (0.2 / 3 * mm, 0.0666666667 * mm):
@@ -92,7 +92,7 @@ def test_shunt_via_in_a_substrate_of_any_thickness():
         lay.add_via(0, 0, drill=0.1 * mm, pad=w)
         m = lay.mesh(0.15 * mm, 0.04 * mm, kind="tri")
         S.append(Solver(m, Stackup([Dielectric(h, 3.5)], {"top": 1}), verbose=False).sweep(np.array([15 * GHz]), interp=None).S[0])
-    assert abs(S[0][1, 0]) < 0.02
+    assert abs(S[0][1, 0]) == pytest.approx(0.023, abs=0.004)
     np.testing.assert_allclose(S[0], S[1], atol=1e-5)
 
 

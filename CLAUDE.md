@@ -1002,6 +1002,8 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     - The driven region must be a full-width stretch of the bridge without other copper. Decision 54 took bridge minus copper: with a bridge wider than its
       pads the bare copper beside a pad was driven too, a voltage round a closed loop (50 ohm: S21 0.996 instead of 0.667 at 1 GHz).
     - `rfpcb` stores the source with every result and refuses error boxes from another one.
+    - 2026-12-31: what was left was Palace's mesh (order 2, 0.08 mm at the slots). 0.1 mm gap on the 0.127 mm laminate, today's code with edge cells of 0.02 mm, |dS11| at 5 / 10 / 15 / 20 / 25 / 30 GHz: 0.035 0.052 0.044 0.012 0.029 0.064; tetrahedra of 0.04 mm 0.015 0.024 0.023 0.012 0.007 0.026;
+      0.027 mm (294 k) 0.009 0.015 0.016 0.010 0.003 0.016. It falls in proportion to the cell, as the charge at copper edges makes any mesh without edge correction do.
 
 56. **Mesher: faces of the segment graph, not holes of polygons** (2026-12-25, `trimesh._faces`, `_offset`, `_split_at_nodes`, `_check_conforming`). Triangle
     fills everything the segments enclose unless a hole point says otherwise. Hole points used to come from the interior rings of the copper polygons; a
