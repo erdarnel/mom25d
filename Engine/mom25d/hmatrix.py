@@ -26,9 +26,10 @@ truncated by triangle pairs, div^T K div, which keeps loops free of charge
 as N log N.
 """
 
+import os
 import time
-
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import scipy.linalg as sla
@@ -177,29 +178,45 @@ def _sparse_factor(P):
         return spla.spilu(P, drop_tol=1e-5, fill_factor=20).solve, "ILU"
 
 
+def _threads():
+    if _fast.ENABLED:
+        import numba
+
+        return numba.get_num_threads()
+    return min(8, os.cpu_count() or 1)
+
+
 class _Bordered:
     """Inverse of [[A, X^T], [X, D]] with sparse A and dense D (the plane openings' couplings): sparse LU of A and dense LU of
     D - X A^-1 X^T. A sparse LU of the whole matrix works through D on one thread, several times slower."""
 
-    CHUNK = 256  # right-hand sides of A at a time
+    CHUNK = 64  # right-hand sides of A at a time
 
     def __init__(self, A, X, D):
         self.n, self.X = A.shape[0], X.tocsr()
         self.A, self.kind = _sparse_factor(A)
         S = D
         J = np.unique(self.X.indices)  # unknowns of A that couple to the border
-        if J.size < len(D):  # X A^-1 X^T from (A^-1)[J, J]
-            G = np.empty((J.size, J.size), complex)
-            for k in range(0, J.size, self.CHUNK):
+        XJ = self.X[:, J]
+        if XJ.nnz > 0.2 * XJ.shape[0] * J.size:  # mostly filled: dense, for BLAS
+            XJ = XJ.toarray()
+        by_border = J.size >= len(D)  # solve for A^-1 X^T, else for (A^-1)[J, J]
+        G = None if by_border else np.empty((J.size, J.size), complex)
+
+        def columns(k):
+            if by_border:
+                b = self.X[k:k + self.CHUNK].T.toarray().astype(complex)
+                S[:, k:k + b.shape[1]] -= XJ @ self.A(b)[J]
+            else:
                 j = J[k:k + self.CHUNK]
-                E = np.zeros((self.n, j.size), complex)
-                E[j, np.arange(j.size)] = 1.0
-                G[:, k:k + j.size] = self.A(E)[J]
-            XJ = self.X[:, J].toarray()  # the couplings are mostly filled: dense, for BLAS on all threads
+                b = np.zeros((self.n, j.size), complex)
+                b[j, np.arange(j.size)] = 1.0
+                G[:, k:k + j.size] = self.A(b)[J]
+
+        with threadpool_limits(1, "blas"), ThreadPoolExecutor(_threads()) as pool:  # SuperLU itself has one thread
+            list(pool.map(columns, range(0, len(D) if by_border else J.size, self.CHUNK)))
+        if not by_border:
             S -= (XJ @ G) @ XJ.T
-        else:
-            for k in range(0, len(D), self.CHUNK):
-                S[:, k:k + self.CHUNK] -= self.X @ self.A(self.X[k:k + self.CHUNK].T.toarray().astype(complex))
         if len(S) > 30000:  # scipy's LAPACK has 32-bit indices (N^2 overflows), numpy's may not
             inv = np.linalg.inv(S)
             self.S = lambda r: inv @ r
@@ -725,12 +742,16 @@ class HOperator:
         self._prec_old = self._prec is not None  # of an earlier assembly
         return self
 
+    def _size(self, freq):
+        """k D: size of the model in radians at its largest permittivity."""
+        return 2 * np.pi * freq / C0 * np.sqrt(self._eps_max) * self._extent_xy
+
     def _far_rules(self, greens):
         """(ACA tolerance, whether distant blocks may take the centroid rule) at greens' frequency.
 
         The charges of a current loop cancel, and what a block leaves of them counts 1 / (k D)^2 against the loop's inductance,
         D the size of the model. The centroid rule in one block and three points in the next leave some for a triangle in both."""
-        x = greens.omega / C0 * np.sqrt(self._eps_max) * self._extent_xy / self.LOW
+        x = self._size(greens.omega / (2 * np.pi)) / self.LOW
         if x * self.LOW < self.WARN_LOW and not self._warned:
             self._warned = True
             warnings.warn(f"H-matrix solver at {greens.omega / 2e9 / np.pi:.3g} GHz: the model is too small against the wavelength for its far "
@@ -815,7 +836,9 @@ class HOperator:
                     Za = self.Zab.tocoo()
                     rmax = np.zeros(Za.shape[0])
                     np.maximum.at(rmax, Za.row, np.abs(Za.data))
-                    keep = np.abs(Za.data) >= 1e-3 * rmax[Za.row]
+                    # Loops of magnetic current see only what the couplings of a charge and of the current feeding it leave of each other,
+                    # a part (k D)^2 of them: 0.1 GHz, 12 mm, 1e-3 throughout 125 steps, now 4 (decision 102)
+                    keep = np.abs(Za.data) >= 1e-3 * min(1.0, self._size(self._freq) ** 2) * rmax[Za.row]
                     Xs = sp.vstack([Xs, sp.csr_matrix((Za.data[keep], (Za.row[keep], Za.col[keep])),
                                                       shape=Za.shape)])
                 if self.na > self.PREC_AP_DENSE:  # the openings' block is dense: kept apart from the sparse part

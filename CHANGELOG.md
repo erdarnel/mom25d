@@ -3,7 +3,10 @@
 ## Unreleased
 
 - **Fixed, results change: vias that pass a plane inside an `add_aperture` opening** (decision 102). They were not coupled to the opening and acted like a capacitor in series: 8 mm line between two such vias, |S21| (linear) at 0.01 / 1 / 10 GHz 0.000 / 0.005 / 0.54 instead of 1.000 / 0.992 / 0.94. No warning told.
-  An opening over a whole model now gives the model without the plane. Vias with `antipad=` were and are right, and still the better choice where a round hole does. Vias that end on meshed copper beside an opening change slightly.
+  An opening over a whole model now gives the model without the plane. Vias with `antipad=` were and are right, and still the better choice where a round hole does.
+- **Fixed, results change: vias that end on meshed copper beside an opening, below about 3 GHz** (decision 102), e.g. the fence of a line in a stitched pour over a slot in the next plane. S of a 5 mm line jumped with frequency (|S11| / f 0.012 to 0.071 per GHz between 0.1 and 1 GHz, now 0.040 throughout), |S21| up to 1.0004.
+- **Fixed: two Solvers on one mesh with plane openings**, the first or second with `vias="quasi-static"`: the next one with full-wave vias gave wrong S without a warning (S21 0.05 instead of 1).
+- **Faster with plane openings, FFT and H-matrix solver** (decision 102): at low frequency 4-10 instead of 100-500 GMRES steps, and the preconditioner 5-7 times faster where the openings have thousands of unknowns. 8273 unknowns, 2475 in the opening, 82 vias: 202 -> 29 s at 0.1 GHz, 48 -> 27 s at 20 GHz.
 - **Fixed: `method="hmatrix"` at low frequency** (decision 102): S off by 0.007 / 0.09 / 0.96 (linear) at 1 / 0.1 / 0.01 GHz on an 8 mm line, without a warning. Now 0.0001 / 0.013 / 0.18, with a warning where the model is smaller than 0.1 / k. The dense and the FFT solver had no such error.
 - **Fixed: FFT solver with a plane opening that all vias pass through** stopped with "need at least one array to concatenate".
 - **Faster below about 1 GHz** (decision 102): kernels of plane openings at 0.01 GHz in 0.4 instead of 55 s, those of one-layer boards in 0.2 instead of 5.5 s. Same values.

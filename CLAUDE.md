@@ -1397,7 +1397,8 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     - Each section now has its part of the via, impedance too (the single piece of decision 36 gave |S| up to 1.16 at 30 GHz once the coupling was there).
     - **The field of the current and that of its end charge have to cancel against the copper's to 1e-4** in a loop round the via: at 0.01 GHz the rest counts as 1 / (omega C) of a few fF. Three steps, what was left in the loops per ampere: images in a
       homogeneous section 0.64, layered field of the end charge 0.40, that charge on the pad's triangles with the quadrature of the copper's 0.000. So: filament k H1(2)(k rho) / 4j (equal above and below, its singularity cancels) less the field of the charge.
-    - The same for every via that ends on meshed copper beside an opening, before with images in a homogeneous section.
+    - The same for every via that ends on meshed copper beside an opening, before with images in a homogeneous section: below about 3 GHz that was as wrong. 5 mm line in a stitched pour over a slot in the next plane, |S11| / f (1/GHz) at 0.03 / 0.1 / 0.3 / 1 / 3 / 10 GHz
+      0.052 / 0.055 / 0.012 / 0.071 / 0.051 / 0.038 (|S21| 1.0004 at 1 GHz), now 0.0398 / 0.0399 / 0.0399 / 0.0398 / 0.0396 / 0.0365. **Check to use: |S11| and the phase of a short line go as f.**
     - Opening over a whole model equals the model without the plane now (open point of decision 37; `test_full_opening_matches_no_plane` was an expected failure).
     - Caged via through two planes of `test_uneven.py`, 20 / 30 GHz, Palace |S11| 0.253 / 0.276: `antipad=` 0.254 / 0.281, meshed openings 0.305 / 0.354 (S21 phase +1.4 / +2.7 deg), before 0.088 / 0.292 (+24 / +7 deg). Finer openings change nothing: one filament
       instead of 8 (decision 67) and no charge on the barrel at the opening's height.
@@ -1405,6 +1406,9 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     - **Low frequency, H-matrix:** the charge part of the far blocks is compressed by basis functions, so what a block leaves of a loop's charge counts 1 / (k D)^2. |dS| to dense, 8 mm line, 0.01 / 0.1 / 0.3 / 1 GHz: 0.96 / 0.088 / 0.025 / 0.007, and nothing told. Below k D = 3 (`LOW`) now a tolerance
       ~ (k D)^2 and three points in all blocks: 0.18 / 0.013 / 8e-4 / 1.4e-4, and a warning below k D = 0.1. What is left: the rule changes from the near to the far blocks. A cure would be charges by triangles, as in the FFT solver (1.5e-8 there).
     - FFT solver: stopped if no via piece lies beside copper ("need at least one array to concatenate").
+    - **Preconditioner with openings:** its couplings metal - opening were cut at 1e-3 of the row's largest entry, which left charge in the loops. Now at 1e-3 (k D)^2. FFT solver, N 2458 (1539 in the opening), 0.01 / 0.1 / 0.3 GHz: 434 / 125 / 20 -> 4 / 4 / 4 steps; N 8273 with 82 vias, 0.1 GHz: 498 -> 6.
+    - `_Bordered` works out X A^-1 X^T in threads (SuperLU has one, but lets others run) and with X as a dense matrix: N 9475 30 -> 5 s, N 23 751 (7857 in the border) 208 -> 31 s. The same border for the vias of a board without openings gains nothing (N 17 800, 322 vias: 9.6 / 14 s).
+    - `Mesh.unsplit_barrels` shared the openings' unknown numbers with its original: after a quasi-static Solver on a mesh another one with full-wave vias gave S21 0.05 instead of 1, no warning.
 
 ## Validation baseline (keep these numbers when changing things)
 

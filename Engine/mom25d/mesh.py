@@ -1223,6 +1223,8 @@ class Mesh:
         m = copy.copy(self)
         if getattr(self, "barrel_split", 1) != 1:
             m.barrels, m.barrel_split, m.auto_split = None, 1, False
+            if hasattr(self, "ap_groups"):
+                m.ap_groups = [dict(g) for g in self.ap_groups]  # each mesh counts its own unknowns: `off`
             m._vias(self.whole_vias)
         return m
 
