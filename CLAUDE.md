@@ -1447,6 +1447,10 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     - Tried: a square ring along the wall (half diagonals 1.0-1.4 or 1.1-1.7 radii, 8 nodes): better in the 1.2 mm line (-1 %), worse in the 0.556 mm line with the 0.3 mm via (-6 / -8 %). `vias="full"` does not split the barrels, `"auto"` does: one filament gives 20 % too little in that last line (decision 41).
     - Half diagonal 1.25 radii (the area of a quarter is then that of a quarter of the hole), 1.0 where there is less copper. 1.0 everywhere: up to 10 % too much in wide lines; 1.12 or 1.5: not better.
     - Random boards with stubs, openings, transitions turned by 33 and 90 deg, mirrored, and with cells of 0.6 (`|dS|` up to 25 GHz): before decisions 105 and 107 half of them beyond 6e-3 / 6e-3 / 6e-3 / 3e-2, up to 0.08; now 2 of 16, 7e-3.
+108. **`add_via(wall=True)`** (2027-01-01; `Via.wall`, test `test_resolved_wall`). The mesh and the 8 filaments of decision 67 for a via that passes no plane. Inductance error against cells of 0.1 / 0.025 mm with the same model, cells 0.25 / 0.05 mm, line turned by 0 / 30 deg, default -> wall:
+    0.1 and 0.15 mm via in a 0.2 mm line +2.5 / +1.7 -> +1.2 / +1.3 %, -2.2 / -2.8 -> +0.7 / +0.6 %; 0.15 and 0.3 mm via in 0.556 mm +4.4 / +3.0 -> +0.4 / +0.1 %, +0.1 / -1.4 -> +0.6 / +0.1 %; 0.3 mm in 1.2 mm +8.2 / +8.4 -> +0.3 / +0.2 %; 0.2 mm at the end of a 0.32 mm stub +2.6 / +3.2 -> -0.3 / +0.1 %.
+    - Not the default: 60-140 unknowns per via. A square ring of 8 nodes along the wall for all vias (half diagonals 1.0-1.25 radii, 4 filaments) left up to 5 % and made stitched boards 25-85 % slower per frequency.
+    - Stub of 0.42 mm in a stitched pour, shorted to an inner plane, against Palace (order 2, 0.08 and 0.05 mm, extrapolated): reactance at 2 GHz +9.5 % by default, +4 % with `wall=True`.
 
 ## Validation baseline (keep these numbers when changing things)
 

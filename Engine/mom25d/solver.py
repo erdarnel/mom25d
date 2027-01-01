@@ -1125,7 +1125,7 @@ class Solver:
     @classmethod
     def _auto_vias(cls, mesh, st):
         """(mesh, vias) for vias="auto". Via ports, and vias that pass a plane
-        without a given antipad, stay one filament; through given antipads a barrel gets 8 (decision 67)."""
+        without a given antipad, stay one filament; through given antipads, and with add_via(wall=True), a barrel gets 8 (decisions 67, 107)."""
         if not getattr(mesh, "n_vias", 0):
             return mesh, "quasi-static"
         if getattr(mesh, "barrel_split", 1) == 1:
@@ -1139,7 +1139,7 @@ class Solver:
                 if k in ports or any(v.antipad_at(p) is None for p in passed):
                     ns.append(1)
                 else:
-                    ns.append(cls.OPENING_FILAMENTS if passed or k in holes else cls.AUTO_FILAMENTS)
+                    ns.append(cls.OPENING_FILAMENTS if passed or k in holes or v.wall else cls.AUTO_FILAMENTS)
             if any(q > 1 for q in ns):
                 mesh.split_barrels(ns)
                 mesh.auto_split = True

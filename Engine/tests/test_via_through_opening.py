@@ -208,3 +208,22 @@ def test_via_in_a_narrow_line_does_not_depend_on_the_angle_of_the_board():
         lay.add_via(0, 0, 0.15 * mm, pad=0.15 * mm, top="L1", bottom="gnd")
         S = Solver(lay.mesh(0.25 * mm, edge_cell=0.05 * mm, kind="tri"), st, verbose=False, method="dense").sweep([25 * GHz], interp=None).S
         assert abs(S[0, 1, 0]) == pytest.approx(0.1005, abs=0.0015)
+
+
+def test_resolved_wall():
+    """add_via(wall=True): 0.3 mm shunt via in a 1.2 mm line on 0.254 mm of eps_r 3.66, |S21| at 12.75 GHz. Cells of 0.1 / 0.025 mm and 16 filaments: 0.351 (0.371 by default)."""
+    st = Stackup([Dielectric(0.254 * mm, 3.66)], {"L1": 1}, "air")
+
+    def s21(wall):
+        lay = Layout()
+        lay.add_rect(-3 * mm, -0.6 * mm, 3 * mm, 0.6 * mm, layer="L1")
+        for n, k in (("1", -1), ("2", 1)):
+            lay.add_port(n, (3 * k * mm, 0), (k, 0), 1.2 * mm, 6 * mm, layer="L1")
+        lay.add_via(0, 0, 0.3 * mm, pad=0.3 * mm, top="L1", bottom="gnd", wall=wall)
+        m = lay.mesh(0.25 * mm, edge_cell=0.06 * mm, kind="tri")
+        s = Solver(m, st, verbose=False, method="dense")
+        assert s.mesh.n_vias == (Solver.OPENING_FILAMENTS if wall else Solver.AUTO_FILAMENTS)
+        return abs(s.sweep([12.75e9], interp=None).renormalize(50)[0, 1, 0])
+
+    assert s21(True) == pytest.approx(0.351, abs=0.003)
+    assert s21(False) == pytest.approx(0.371, abs=0.005)

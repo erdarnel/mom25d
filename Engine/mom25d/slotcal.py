@@ -144,7 +144,7 @@ class LineEnd:
         def via(x, y, v):
             for s in (1, -1):
                 if s > 0 or abs(x) > 1e-9:
-                    lay.add_via(s * x, y, v.drill, v.pad, top=v.top, bottom=v.bottom, connect=v.connect, antipad=v.antipad)
+                    lay.add_via(s * x, y, v.drill, v.pad, top=v.top, bottom=v.bottom, connect=v.connect, antipad=v.antipad, wall=v.wall)
 
         for (x, y), v in self.vias:
             if x < L / 2:

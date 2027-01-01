@@ -263,10 +263,10 @@ WALL_POINTS = 16  # corners of the two polygons along the wall of a via that pas
 
 
 def _passes_opening(layout, v):
-    """The via runs through an antipad or a meshed opening of a plane, so its barrel is split and needs the rings below."""
+    """The via runs through an antipad or a meshed opening of a plane, or is to be resolved (`wall`): it needs the rings below."""
     from shapely.geometry import Point
 
-    return v.has_antipad or any(lo == hi and lo not in v.connect and region.contains(Point(v.xy))
+    return v.wall or v.has_antipad or any(lo == hi and lo not in v.connect and region.contains(Point(v.xy))
                                 for lo, hi, region, *_ in getattr(layout, "apertures", []))
 
 
