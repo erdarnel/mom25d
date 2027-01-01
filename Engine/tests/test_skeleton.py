@@ -677,6 +677,32 @@ def test_port_across_a_gap():
     assert Z.imag / (2 * np.pi * 0.2 * GHz) == pytest.approx(inductance, rel=0.05, abs=0)
 
 
+def _strip_with_neighbours(pitch=None):
+    """A port along the middle of a strip 1 um wide, with a neighbour 0.6 um away on each side (issue 15)."""
+    chip = Structure([Slab(20 * um, 4.1)], bottom="gnd")
+    chip.add_metal("M1", 2 * um, 0.5 * um, 2.3e7)
+    chip.add_metal("M2", 3 * um, 0.5 * um, 2.3e7)
+    chip.add_polygon("M1", box(-10, -10, 10, 10))
+    for x in (-1.6, 0, 1.6):
+        chip.add_polygon("M2", box(x - 0.5, -3, x + 0.5, 3))
+    chip.add_port("P1", "M2", "M1", line=((0, -3 * um), (0, 3 * um)), pitch=pitch)
+    return chip
+
+
+def test_port_barrels_fit_between_neighbours():
+    """Barrels of the default size would make the added metal join the neighbours: they shrink until they fit; with a
+    `pitch` given nothing is retried, so a pitch that is too coarse raises, a fine one works and gives the same result."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        S = [_strip_with_neighbours(p).solver(_strip_with_neighbours(p).mesh()).solve([1 * GHz])[0][0, 0, 0]
+             for p in (None, 1.2 * um)]
+        with pytest.raises(ValueError, match="join two conductors"):
+            _strip_with_neighbours(1.8 * um).mesh()
+    assert abs(S[0]) == pytest.approx(abs(S[1]), rel=0.05)
+    with pytest.raises(ValueError, match="pitch"):
+        _strip_with_neighbours(-1 * um)
+
+
 @pytest.mark.parametrize("gap", [0.5, 1, 3])
 def test_ports_at_a_narrow_gap(gap):
     """The metal that is added at a port line must not close the gap between two conductors in front of each other."""
