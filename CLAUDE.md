@@ -1500,7 +1500,8 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     does not cancel between two meshes. `Cells(medium=None)` takes `FILM_MEDIUM` = 16 if two metals lie closer than 1 / `FILM` (8) of the longest cell, else `MEDIUM` = 4 (so models without a thin film are unchanged). Measured with a fixed `medium` on cells of 1 um: 4 -> 16:
     24 nm eps_r 12 +20.9 -> +2.2 %, 40 nm eps_r 25 +40.9 -> +10.8 %, 24 nm eps_r 25 +90.7 -> +14.6 %; other values (8, 12, 24) were erratic for eps_r 25 (-302 .. +91 %), 16 is not special: the eps_r 25 case is not solved.
     - 24 / 40 / 100 nm x eps_r 4.1 / 9 / 12 / 25, 30 x 20 um: default mesh and edge 1 um / cell 3 um +0.4..+5.2 % as before; cells of 1 um +1.9..+3.8 % for eps_r <= 12, eps_r 25 +3.1 / +10.8 / +14.6 %. Time of one solve 5-22 s (was 5-38 s).
-    - Open: eps_r 25 (reflection 0.72 needs more than `IMAGES` = 4 images); cost of `FILM_MEDIUM` on a big chip with thin oxide is not measured.
+    - Cost of `FILM_MEDIUM`: 2-12 parallel lines (6 um wide, 300 um long, 1.7-8.7 k unknowns) over a ground with 2 um oxide, plan + one frequency: 0.3 / 1.2 / 2.5 s at medium 4, x1.06-1.11 at 16, |dS| 1e-4; with 15 um oxide the film rule is not used (same time).
+    - Open: eps_r 25 (reflection 0.72 needs more than `IMAGES` = 4 images); cost on models above 10 k unknowns not measured.
 
 ## Validation baseline (keep these numbers when changing things)
 
