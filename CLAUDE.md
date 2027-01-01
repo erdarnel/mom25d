@@ -1494,7 +1494,13 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
 117. **Thin films of high permittivity: images close to the film** (2027-01-01; `tree.IMAGE_RATIO`, `BoxTree._find_images`; test `test_thin_high_k_film`). Not the Green's table: for the film pair it agrees with `LayeredGreens` to 3e-7 (24-100 nm, eps_r 4.1-16.87, rho 0-30 um). The fault was the fit of `GreenTable.split`: four images at
     `nearest * max(2, (largest / nearest)^(1/4))` (2.1-2.5 for a film and cells of 1-3 um) plus a polynomial are ill-conditioned; C moved by hundreds of percent when the fit range was halved, and the estimate of the solver stayed at 1e-3..1e-2. Now `nearest * 1.5^k`.
     - 30 x 20 um plates in eps_r 4.1, default mesh, C / (eps A / h) - 1, before -> after: 40 nm eps_r 9 +15.8 -> +1.6 %, 12 +8.4 -> +1.3 %; 24 nm eps_r 12 -33.4 -> +0.4 %. All of 24 / 40 / 100 nm x eps_r 4.1 / 9 / 12 / 25: +0.4..+5.2 % (default and edge 1 um / cell 3 um), estimate 1e-6..2e-3.
-    - Cells of 1 um: still +2..+21 % (40 nm eps_r 25 +41 %, 24 nm eps_r 25 +91 %): `Cells(medium=)` 16 gives +1.9..+5 % and +11..+15 % for eps_r 25, but up to 6 times the time; not the default (open, LIMITATIONS).
+    - Cells of 1 um were still +2..+21 % (40 nm eps_r 25 +41 %, 24 nm eps_r 25 +91 %): decision 118.
+
+118. **Medium rule out to 16 cells at a thin film** (2027-01-01; `cells.FILM_MEDIUM`, `Cells._has_film`; test `test_thin_high_k_film` on cells of 1 um). The capacitance of a film is the small difference of two large potentials; beyond `medium` = 4 cells the centre rule
+    does not cancel between two meshes. `Cells(medium=None)` takes `FILM_MEDIUM` = 16 if two metals lie closer than 1 / `FILM` (8) of the longest cell, else `MEDIUM` = 4 (so models without a thin film are unchanged). Measured with a fixed `medium` on cells of 1 um: 4 -> 16:
+    24 nm eps_r 12 +20.9 -> +2.2 %, 40 nm eps_r 25 +40.9 -> +10.8 %, 24 nm eps_r 25 +90.7 -> +14.6 %; other values (8, 12, 24) were erratic for eps_r 25 (-302 .. +91 %), 16 is not special: the eps_r 25 case is not solved.
+    - 24 / 40 / 100 nm x eps_r 4.1 / 9 / 12 / 25, 30 x 20 um: default mesh and edge 1 um / cell 3 um +0.4..+5.2 % as before; cells of 1 um +1.9..+3.8 % for eps_r <= 12, eps_r 25 +3.1 / +10.8 / +14.6 %. Time of one solve 5-22 s (was 5-38 s).
+    - Open: eps_r 25 (reflection 0.72 needs more than `IMAGES` = 4 images); cost of `FILM_MEDIUM` on a big chip with thin oxide is not measured.
 
 ## Validation baseline (keep these numbers when changing things)
 

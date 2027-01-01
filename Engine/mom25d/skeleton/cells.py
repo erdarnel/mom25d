@@ -41,6 +41,8 @@ FINE_COLUMNS = 15  # most points of the fine rule (5 along x 3 across)
 UM = 1e6  # micrometres per metre
 IMAGE_RANGE = 0.25  # images are integrated in closed form if they are closer than this part of the longer cell
 FILM = 8.0  # cells longer than this times the distance to another metal are integrated with more points
+MEDIUM = 4.0  # pairs closer than this many cell sizes get the medium rule (2 x 2 points) instead of the centres
+FILM_MEDIUM = 16.0  # the same where two metals face each other closer than FILM cell sizes (decision 118)
 MOST_DIVISIONS = 4  # times the triangles of such cells are divided into four
 DIVISIONS_BESIDE = 2  # the same for near cells that do not touch
 
@@ -667,7 +669,8 @@ class Cells:
     level_z : heights of mesh.layer_names in m
     extra : ExtraBranches
     leaf : cells per leaf of the tree; the depth is the smallest that brings the mean below it
-    near, medium, fine : distances, in cell sizes, at which the quadrature changes
+    near, medium, fine : distances, in cell sizes, at which the quadrature changes; medium None: MEDIUM, FILM_MEDIUM
+        with thin films
     spacing : wanted distance of the points of the fine rule in m
 
     Lengths are in m except in `arrays`.
@@ -693,11 +696,13 @@ class Cells:
     kept_edges : True for the mesh edges that are cell edges; edge k is the k-th of them
     """
 
-    def __init__(self, mesh, level_z, extra, leaf=150, near=2.0, medium=4.0, fine=1.0, spacing=3e-6):
+    def __init__(self, mesh, level_z, extra, leaf=150, near=2.0, medium=None, fine=1.0, spacing=3e-6):
         level_z = np.asarray(level_z, float)
-        self.thresholds = (near, medium, fine)
         self.extra = extra
         triangles = self._build_cells(mesh, extra, leaf)
+        if medium is None:
+            medium = FILM_MEDIUM if self._has_film(level_z) else MEDIUM
+        self.thresholds = (near, medium, fine)
         current = self._edge_currents(mesh, triangles)
         points = quad_points(triangles.verts, TRI7_BARY)  # (nt, 7, 2)
         weights = TRI7_W[None] * triangles.area[:, None]
@@ -708,6 +713,13 @@ class Cells:
         gram = np.add.reduceat(gram, triangles.start[:-1], 0)
         self._incidence(mesh, extra)
         self._scaled_arrays(level_z, current.moment, mid_rule, fine_rule, near_lists, gram)
+
+    def _has_film(self, level_z):
+        """True if two metals face each other closer than 1 / FILM of the longest cell: their capacitance is the small
+        difference of two large potentials, and centre values (beyond `medium` cells) do not cancel (decision 118)."""
+        gap = np.abs(level_z[:, None] - level_z)
+        gap = gap[(self._metal[:, None] != self._metal) & (gap > 0)]
+        return bool(gap.size and self.size.max() > FILM * gap.min())
 
     def _build_cells(self, mesh, extra, leaf):
         """Join the triangles to cells and sort these into the tree."""

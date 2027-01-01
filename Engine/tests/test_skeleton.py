@@ -502,10 +502,11 @@ def test_thin_film_with_any_mesh(film, eps, margin, sizes):
 
 
 @pytest.mark.parametrize("film, eps", [(0.04 * um, 9), (0.04 * um, 12), (0.024 * um, 12), (0.1 * um, 25)])
-@pytest.mark.parametrize("sizes", SIZES[:2])
+@pytest.mark.parametrize("sizes", SIZES[:2] + [dict(cell=1 * um, largest=1 * um)])
 def test_thin_high_k_film(film, eps, sizes):
     """Films thinner than 100 nm of a permittivity well above the oxide (decision 117): the images close to the film are
-    part of the fit of `GreenTable.split`; with a wide spacing C came out +16 % (9), +8 % (12), -33 % (24 nm, 12) on the default mesh."""
+    part of the fit of `GreenTable.split`; with a wide spacing C came out +16 % (9), +8 % (12), -33 % (24 nm, 12) on the default mesh.
+    Cells of 1 um: the medium rule reaches 16 cells at a film (decision 118), before +21 % (24 nm, 12)."""
     chip = Structure([Slab(5 * um, 4.1), Slab(film, eps), Slab(10 * um, 4.1)])
     chip.add_metal("low", 4.5 * um, 0.5 * um, SIGMA)
     chip.add_metal("high", 5 * um + film, 0.5 * um, SIGMA)
