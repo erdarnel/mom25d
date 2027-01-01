@@ -1491,6 +1491,7 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     further than `SHORT_LENGTH` = 5 drills from the via. Bridges of gap ports and lumped parts do not count as copper: they tie a line to the pour. Not for pads, fences, via ports.
     - 15 random boards against extrapolated Palace, largest |dS| (linear): the two with shorted stubs 0.051 -> 0.016 (N 2925 -> 2995) and 0.064 -> 0.030 (3059 -> 3153); the other 13 have no such via and do not change.
     - 0.15 mm via in a 0.2 mm line, |S21| at 25 GHz: 0.1005 -> 0.104 (reference 0.1034).
+    - Trap: the mesh then has the rings of the wall for 8 filaments. A barrel split by hand afterwards (`split_barrels(4)`) does not fit them: a shunt via on eps_r 3.66 came out 2-3 % below openEMS (`test_split_full_wave_via_vs_openems`, now `wall=False`). Pass `wall=False` when splitting by hand.
 
 ## Validation baseline (keep these numbers when changing things)
 
