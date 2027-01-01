@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from mom25d import Layout, Solver, Substrate, mm
+from mom25d import Dielectric, GHz, Layout, Solver, Stackup, Substrate, mm
 from mom25d.hmatrix import HOperator, _partition, _tree
 from mom25d.lumped import C
 
@@ -99,3 +99,17 @@ def test_auto_method(monkeypatch):
     monkeypatch.setattr(Solver, "AUTO_NEAR", 1.0)
     monkeypatch.setattr(_fast, "ENABLED", False)
     assert pick() == "hmatrix"
+
+
+def test_lines_on_both_sides_of_a_plane():
+    """Unknowns of two sections of the stack have no coupling: a far block that mixed them lost one of its two parts (|dS| 6e-3 here, decision 110)."""
+    st = Stackup([Dielectric(0.2 * mm, 3.0, 0.003)] * 3, {"LB": 1, "L1": 3}, "air", planes={"P": 2})
+    lay = Layout()
+    lay.add_plane("P")
+    for k, (name, y) in enumerate((("L1", 0.0), ("LB", 0.1))):
+        lay.add_rect(-12 * mm, (y - 0.15) * mm, 12 * mm, (y + 0.15) * mm, layer=name)
+        lay.add_port(f"{2 * k + 1}", (-12 * mm, y * mm), "-x", 0.3 * mm, 5 * mm, layer=name)
+        lay.add_port(f"{2 * k + 2}", (12 * mm, y * mm), "+x", 0.3 * mm, 5 * mm, layer=name)
+    m = lay.mesh(0.25 * mm, edge_cell=0.05 * mm, kind="tri")
+    S = [Solver(m, st, verbose=False, method=k).sweep([2 * GHz, 20 * GHz], interp=None).S for k in ("dense", "hmatrix")]
+    assert abs(S[1] - S[0]).max() < 1e-4

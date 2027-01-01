@@ -307,6 +307,7 @@ class HOperator:
         self.hlayer = m.tri_layer[tri]  # (nb, 2) level of each half
         # cluster tree / block partition over the RWG unknowns
         pos = np.c_[m.edge_mid, solver.zl[m.edge_layer]]
+        self.section = None if g.section is None else np.asarray(g.section)[m.edge_layer]  # of each unknown
         nodes = []
         root = self._root(pos, leaf, nodes)
         far, near = [], []
@@ -314,7 +315,7 @@ class HOperator:
         seen, self.far = set(), []
         for a, b in far:  # each unordered pair once
             key = (min(a.id, b.id), max(a.id, b.id))
-            if key not in seen:
+            if key not in seen and (self.section is None or self.section[a.idx[0]] == self.section[b.idx[0]]):  # else zero
                 seen.add(key)
                 self.far.append((a, b))
         nbr = {}
@@ -330,7 +331,15 @@ class HOperator:
                   f"{len(near)} near leaf pairs, setup {time.time() - t0:.1f}s")
 
     def _root(self, pos, leaf, nodes):
-        return _tree(np.arange(self.nb), pos, self.bsize, leaf, nodes)
+        """One tree per section of the stack. Planes leave no coupling between sections: a block with unknowns of two of them falls apart,
+        and the cross approximation stopped after one of the parts (decision 110)."""
+        if self.section is None or np.ptp(self.section) == 0:
+            return _tree(np.arange(self.nb), pos, self.bsize, leaf, nodes)
+        top = _Cluster(np.arange(self.nb), pos, self.bsize)
+        top.id = len(nodes)
+        nodes.append(top)
+        top.children = [_tree(np.nonzero(self.section == s)[0], pos, self.bsize, leaf, nodes) for s in np.unique(self.section)]
+        return top
 
     def _split(self, root, eta, far, near):
         _partition(root, root, eta, far, near)

@@ -457,7 +457,7 @@ def test_uniform_current_at_an_opening_both_ways():
             eps = [L.eps_r * (1 - 1j * L.tand) for L in st.layers[st.bounds[sec]:st.bounds[sec + 1]]]
             plate = "bottom" if sd > 0 else "top"
             kr, wk = self._path(None, np.array(eps), omega / C0, 400 / fr["a"], fr["b"])
-            self._vertical_layers(C, o, nr, fr, sec, sd, plate, omega, geom, None, kr, wk, self.ring_spectra(kr, self.nodes[0]))
+            self._vertical_layers(C, o, nr, fr, sec, sd, plate, omega, geom, None, kr, wk, self.ring_spectra(kr, self.nodes[0]), tuple(nodes))
         FrillModel._vertical = swap
         D, _ = FrillModel(s).blocks(g, g.omega)
     finally:

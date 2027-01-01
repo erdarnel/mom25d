@@ -1100,10 +1100,9 @@ class Solver:
         if self.box is not None:  # images: up to the box diagonal plus a cell
             self.rho_max = 1.1 * np.hypot(self.box[2] - self.box[0], self.box[3] - self.box[1])
         self.verbose = verbose
-        if v_weight is None and getattr(mesh, "n_ap", 0):
-            # plane apertures: the line voltage ignores the aperture field and is not
-            # proportional to the true voltage along a feed over an opening (fit residual
-            # 1e-2 -> 1e-3 without it); fit the currents only (feeds >~ lambda_g / 2)
+        if v_weight is None and getattr(mesh, "n_ap", 0) and self._opening_at_a_feed():
+            # the line voltage ignores the field in the opening and is not proportional to the true voltage
+            # along a feed over an opening (fit residual 1e-2 -> 1e-3 without it); fit the currents only (feeds >~ lambda_g / 2)
             v_weight = 0.0
         self.v_weight = VOLTAGE_WEIGHT if v_weight is None else float(v_weight)
         self.z0_recip_min = z0_recip_min
@@ -1117,6 +1116,21 @@ class Solver:
                    port.ground.key(hp) if port.ground is not None else None, port.z0_from)
             self.groups.setdefault(key, []).append(p)
         self._pair_ports(pairs)
+
+    def _opening_at_a_feed(self):
+        """Is an opening of a plane next to the section of a feed line within 4 line heights of the feed?"""
+        from shapely.geometry import MultiPoint
+
+        st = self.stack
+        for p, port in enumerate(self.ports):
+            s = st.section(port.layer)
+            hp = st.return_line(port.layer)[0] if self.above[p] else st.level_h(port.layer)
+            feed = MultiPoint(port.corners()).convex_hull
+            for lo, hi, region, *_ in getattr(self.mesh.layout, "apertures", []):
+                faces = {st.planes[q] for q in (lo, hi) if q in st.planes}
+                if faces & {st.bounds[s], st.bounds[s + 1]} and region.distance(feed) < 4 * hp:
+                    return True
+        return False
 
     AUTO_FILAMENTS = 4  # filaments per barrel with vias="auto"
     OPENING_FILAMENTS = 8  # the same for a barrel that passes a plane through an antipad

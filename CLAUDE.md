@@ -96,6 +96,7 @@ Bare module names are in `Engine/mom25d/`.
 | `freqinterp.py` | `FreqInterp`: Z filled at anchor frequencies, W = jw Z e^{+jk_e R} Lagrange-interpolated in between (`sweep(..., interp=)`) |
 | `antipad.py` | `FrillModel`: via-through-plane antipads, ring-expanded aperture field, C / C_ff blocks |
 | `bessel.py` | compiled J_n and the integral of J_0 for large arrays (decision 72) |
+| `radial.py` | `Radial`, `radii`, `hankel_sum`: sums over the path at many distances, for the antipads (decision 109) |
 | `uneven.py` | `UnevenField`: the part of an antipad's field that varies round the via (cos / sin m phi), decision 58 |
 | `lumped.py` | component values (R, L, C, series, parallel, text, Touchstone, series_from_s2p) |
 | `_fast.py` | optional numba kernels for the fill (`group_vals`, `scatter`, `far_entries`, scipy-identical spline lookup); used when numba imports and `MOM25D_NUMBA` != 0 |
@@ -1029,7 +1030,7 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
       P (TM) and X (TE) potentials per shape, input admittances per side, transfer admittances between the plates of a closed section, neighbouring openings, traces,
       vertical currents. They do not couple to the rings of the same axis. (3, 3, 3) changes S11 by up to 0.3 dB, S21 phase by 0.4 deg.
     - **Trap:** P and X of a "Q" shape fall slowly with distance and their trace fields cancel only over both triangles of an RWG: cut off by whole basis functions.
-      Cut-off `CUT` = 15 section heights: same as 120 within 0.01 dB and 0.1 deg. **Trap:** a distance table with equal steps gets too coarse with a longer cut-off.
+      No cut-off any more (decision 109). **Trap:** a distance table with equal steps gets too coarse with a longer cut-off.
     - Palace, S21 phase error (deg) at 10 / 20 / 30 GHz, before -> now: 2 planes +7 / +13 / +18 -> +0.4 / +0.1 / +0.4; 5 planes +5 / +9 / +16 -> +0.1 / -0.3 / -0.3;
       10 planes +4 / +9 / +17 -> -0.1 / -0.6 / +1.0. |S11| error now up to 0.07 (linear), cause not known. One plane (openEMS, 15 GHz): 1.2 mm hole S21 +4.5 -> -0.7 deg.
     - Time: 10-plane test via 47 -> 54 s per frequency (busy machine); most of it was and is the ring spectra (`_struve`), computed anew for every section.
@@ -1451,6 +1452,16 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     0.1 and 0.15 mm via in a 0.2 mm line +2.5 / +1.7 -> +1.2 / +1.3 %, -2.2 / -2.8 -> +0.7 / +0.6 %; 0.15 and 0.3 mm via in 0.556 mm +4.4 / +3.0 -> +0.4 / +0.1 %, +0.1 / -1.4 -> +0.6 / +0.1 %; 0.3 mm in 1.2 mm +8.2 / +8.4 -> +0.3 / +0.2 %; 0.2 mm at the end of a 0.32 mm stub +2.6 / +3.2 -> -0.3 / +0.1 %.
     - Not the default: 60-140 unknowns per via. A square ring of 8 nodes along the wall for all vias (half diagonals 1.0-1.25 radii, 4 filaments) left up to 5 % and made stitched boards 25-85 % slower per frequency.
     - Stub of 0.42 mm in a stitched pour, shorted to an inner plane, against Palace (order 2, 0.08 and 0.05 mm, extrapolated): reactance at 2 GHz +9.5 % by default, +4 % with `wall=True`.
+109. **Antipads couple to the whole board** (2027-01-01; `radial.py`, `uneven._triangles`, `FrillModel._charges`, `_vertical_layers`; test `test_antipads_couple_to_the_whole_board`). All fields of an antipad were cut off at 15 heights of the layer. At the cut a line sees the potential that is left as a
+    voltage in series; with a thin layer (1.5 mm for 0.1 mm) and in closed sections (radial wave, 1 / sqrt(r)) that is not small. Found with random boards against Palace: S21 phase 2.5-3 deg off at 30 GHz on one with 0.1 mm layers, meshed openings right.
+    - That board (two changes of side, 3.4 mm), `antipad=` against meshed openings, 10 / 20 / 30 GHz: |dS| 0.007 / 0.015 / 0.039 -> 0.001 / 0.001 / 0.004. 24 mm line with six changes, layers 0.2 / 0.1 / 0.1 mm, cut at 15 / 25 / 40 / 60 / 120 heights against none: |dS| 0.051 / 0.052 / 0.014 / 0.010 / 0.004.
+    - Faster all the same: one table over the distance per kind of opening and layer (`Radial`: sums for a few distances, else a spline with steps of at most a quarter of 1 / k), shared by all antipads; triangles further than `FAR` = 12 of their size with one point (|dS| 2e-5 against 60);
+      the triangle integrals go to the basis functions by sparse products. 160 mm line with 38 vias through antipads, 320 stitching vias, N 22 374, FFT: 404 -> 90 s per frequency (the antipads 354 -> 43 s), S the same to 2e-10 between the versions without cut-off.
+110. **H-matrix: a cluster tree per section** (2027-01-01; `HOperator._root`, test `test_lines_on_both_sides_of_a_plane`). Lines on both sides of a plane shared clusters. Their far blocks fall into two parts without coupling, and the cross approximation stopped when the first one was done: couplings along the other line missing.
+    |dS| to dense, 24 mm line that changes sides six times, 1 / 10 / 30 GHz: 6e-3 / 1.4e-3 / 3.7e-3 -> 3e-5 / 3e-6 / 4e-6. No warning told; the FFT solver, which `"auto"` prefers, has no such blocks. Any matrix that falls apart (zeros between groups of unknowns) needs this.
+111. **Line voltage in the port fit of models with openings** (2027-01-01; `Solver._opening_at_a_feed`). `v_weight` was 0 as soon as the model had an opening anywhere, so the currents alone had to give Z0 and the waves: poor below a few GHz with the usual feeds (decision 82). Now only if an opening lies within 4 line heights
+    of a feed, in a plane next to the line's section. 8 mm line with two vias through openings, 6 mm feeds, 0.01 / 0.1 / 0.3 GHz: |S21| 0.782 / 0.997 / 0.999 -> 0.988 / 1.000 / 1.000 (the same line without vias 0.988 / 1.000 / 1.000); |S11| at 0.1 / 1 GHz 0.079 / 0.009 -> 0.016 / 0.008.
+    Full suite with decisions 109-111: 494 passed, 2 skipped, 1 failed for the old signature of `_vertical_layers` in the test (fixed, passes). 40 random boards: the three solvers agree, no gain.
 
 ## Validation baseline (keep these numbers when changing things)
 

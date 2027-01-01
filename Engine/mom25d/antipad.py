@@ -49,6 +49,7 @@ from .backref import BackRef
 from .constants import C0, EPS0, MU0
 from .greens import _csqrt_re_pos, _gauss_panels
 from .integrals import TRI7_BARY, TRI7_W, quad_points
+from .radial import Radial, hankel_sum, radii
 
 _RQ, _WQ = np.polynomial.legendre.leggauss(24)
 
@@ -221,6 +222,9 @@ def section_greens(greens, s):
     return greens._sub.get(s) if hasattr(greens, "_sub") else greens
 
 
+FAR = 12.0  # triangles further from an antipad than this many times their size: the field in their middle only
+
+
 class FrillModel:
     """Frill (antipad) blocks of the impedance matrix."""
 
@@ -295,7 +299,7 @@ class FrillModel:
         qp = quad_points(m.verts, TRI7_BARY)
         qw = TRI7_W[None, :] * m.area[:, None]
         cen = m.centroid
-        cache, self._spectra = {}, {}
+        cache, self._spectra, self._radial, pairs = {}, {}, {}, {}
         self._sec, self._plate = None, {}
         self.lin_ends = np.zeros((nv, nf), complex)  # end charges of the linear functions (+1 at both ends), for viawave.frill_coupling
         for k, fr in enumerate(self.frills):
@@ -316,25 +320,27 @@ class FrillModel:
                 for l2, fr2 in enumerate(self.frills):
                     o2, nr2 = self.offset[l2], fr2["nr"]
                     d = float(np.hypot(*(np.asarray(fr2["xy"]) - xy)))
-                    J = jv(0, kr * d) if d > 0 else 1.0
-                    if any(s2 == s and sd2 == sd for sd2, s2, *_ in self.sides[l2]):  # same plate, same side
-                        wt2 = spectra(l2)
-                        F[o:o + nr, o2:o2 + nr2] += 1j * omega * ((wt * (wk * Ys * J * kr)) @ wt2.T) / (2 * np.pi)
-                    elif far == "pec" and any(s2 == s and sd2 == -sd for sd2, s2, *_ in self.sides[l2]):
-                        wt2 = spectra(l2)
-                        F[o:o + nr, o2:o2 + nr2] -= 1j * omega * ((wt * (wk * EPS0 * kr**2 * ytr * J * kr))
-                                                                  @ wt2.T) / (2 * np.pi)
+                    same = any(s2 == s and sd2 == sd for sd2, s2, *_ in self.sides[l2])  # same plate, same side
+                    other = not same and far == "pec" and any(s2 == s and sd2 == -sd for sd2, s2, *_ in self.sides[l2])
+                    if not (same or other):
+                        continue
+                    key = s, sd, same, tuple(nodes), tuple(self.nodes[l2]), round(d, 11)
+                    if key not in pairs:
+                        y = Ys if same else -EPS0 * kr**2 * ytr
+                        J = jv(0, kr * d) if d > 0 else 1.0
+                        pairs[key] = 1j * omega * ((wt * (wk * y * J * kr)) @ spectra(l2).T) / (2 * np.pi)
+                    F[o:o + nr, o2:o2 + nr2] += pairs[key]
                 if sd > 0:
                     C[nb + np.atleast_1d(fr["seg_up"]), o] += -1.0  # via current down, against n = +z
                 else:
                     C[nb + np.atleast_1d(fr["seg_low"]), o] += 1.0  # via current down, along n = -z
                 levels = [n for n in m.layer_names if level_sec[n] == s]
                 if levels and sub is not None:
-                    self._charges(C, o, nr, fr, sub, levels, plate, kr, wk, wt, qp, qw, cen, geom, m)
+                    self._charges(C, o, nr, fr, sub, levels, plate, kr, wk, wt, qp, qw, cen, geom, m, (s, sd, tuple(nodes)))
                 if far == "pec" and not (getattr(sol, "vias_full", False) and _mixed(eps)):
                     self._vertical(C, o, nr, nodes, fr, s, sd, omega, geom, m, st)
                 elif getattr(sol, "vias_full", False) and geom.via_spans is not None:
-                    self._vertical_layers(C, o, nr, fr, s, sd, plate, omega, geom, sub, kr, wk, wt)
+                    self._vertical_layers(C, o, nr, fr, s, sd, plate, omega, geom, sub, kr, wk, wt, tuple(nodes))
             if len(self.sides[k]) == 1:  # a port's hole: its current is the segment without length on the other side
                 C[nb + (fr["seg_low"] if self.sides[k][0][0] > 0 else fr["seg_up"]), o] += self.sides[k][0][0]
         if self.uneven is not None:
@@ -360,7 +366,7 @@ class FrillModel:
         self._uv = self.uneven.vertical(pieces, secs, np.array([v.xy for v in geom.vias], float).reshape(-1, 2), len(geom.via_spans))
         return self._uv
 
-    def _vertical_layers(self, C, o, nr, fr, s, sd, plate, omega, geom, sub, kr, wk, wt):
+    def _vertical_layers(self, C, o, nr, fr, s, sd, plate, omega, geom, sub, kr, wk, wt, nodes):
         """Uniform via currents in a section that is open or has different layers (decision 67): the current through the plate
         from the section's transmission line, less the part of the charges at the ends of the pieces, which `_charges` has.
         In a closed homogeneous section this is what `_vertical` gives."""
@@ -370,19 +376,19 @@ class FrillModel:
         key = (s, sd)
         if key not in self._plate:
             self._plate[key] = self.piece_current(secs[s], sub, kr, sd, plate)[0]
-        pc, w = self._plate[key], wt * (wk * kr / (2 * np.pi))
-        R = {}
-        for v, sn, _, _ in pieces[s][1]:
-            d = float(np.hypot(*(np.asarray(geom.vias[v].xy) - np.asarray(fr["xy"]))))
-            d = round(fr["a"] if d < fr["a"] * (1 + 1e-6) else d, 12)  # on the axis or on the barrel's wall: a ring of radius a
-            if d > fr["b"] + 15 * float(np.sum(secs[s].g.t)):
-                continue
-            if d not in R:
-                x = kr * d
-                J = j0(x.real).astype(complex)
-                J[x.imag != 0] = jv(0, x[x.imag != 0])
-                R[d] = (w * J) @ pc.T  # (nr, functions)
-            C[self.solver.mesh.n_basis + v, o:o + nr] += sd * R[d][:, 2 * sn]
+        key = "vertical", s, sd, nodes
+        if key not in self._radial:
+            W = ((wt * (wk * kr / (2 * np.pi)))[:, None] * self._plate[s, sd][None]).reshape(-1, kr.size)  # (nr x functions, K)
+            self._radial[key] = Radial(0, kr, W, fr["b"], self._kmax(omega, s))
+        v, sn = np.array([q[:2] for q in pieces[s][1]], int).T
+        d = np.hypot(*(np.array([geom.vias[q].xy for q in v], float) - np.asarray(fr["xy"])).T)
+        d = np.where(d < fr["a"] * (1 + 1e-6), fr["a"], d)  # on the axis or on the barrel's wall: a ring of radius a
+        R = self._radial[key](d).reshape(v.size, nr, -1)
+        np.add.at(C[:, o:o + nr], self.solver.mesh.n_basis + v, sd * R[np.arange(v.size), :, 2 * sn])
+
+    def _kmax(self, omega, s):
+        st = self.stack
+        return omega / C0 * np.sqrt(max(abs(L.eps_r) for L in st.layers[st.bounds[s]:st.bounds[s + 1]]))
 
     @classmethod
     def piece_current(cls, sec, sub, kr, sd, plate):
@@ -403,31 +409,29 @@ class FrillModel:
         e = np.exp(-2 * u * sub.t[:, None])
         return Ve, sub.epsc[:, None] / u, (1 - e) / (1 + e), 2 * np.exp(-u * sub.t[:, None]) / (1 + e)
 
-    def _charges(self, C, o, nr, fr, sub, levels, plate, kr, wk, wt, qp, qw, cen, geom, m):
+    def _charges(self, C, o, nr, fr, sub, levels, plate, kr, wk, wt, qp, qw, cen, geom, m, side):
         """Charge columns: C[:, ring j] += -Int (div f) Phi_j dA."""
         nb = m.n_basis
         xy = np.asarray(fr["xy"])
-        rcut = fr["b"] + 15 * float(np.sum(sub.t))
-        line = self._line(sub, kr)
-        rr = np.linspace(0, rcut, 160)
+        line, dist = None, np.hypot(*(cen - xy).T)
         for name in levels:
-            li = sub.levels.index(name)
-            sig = _plate_charge(*line, li, plate)
-            # sig ~ exp(-k dz) (level to plate): most of the long real-axis
-            # tail (kept for the ring self terms) contributes nothing here
-            keep = np.abs(sig) > 1e-16 * np.abs(sig).max()
-            ks, cw = kr[keep], (wt * (wk * sig * kr))[:, keep]
-            cplx = ks.imag != 0
-            phi = (jv(0, np.multiply.outer(rr, ks[cplx])) @ cw[:, cplx].T
-                   + j0(np.multiply.outer(rr, ks[~cplx].real)) @ cw[:, ~cplx].T) / (2 * np.pi)  # (160, nr)
-            spl = CubicSpline(rr, phi, axis=0)
-            lidx = m.layer_names.index(name)
-            on = np.nonzero((m.tri_layer == lidx) & (np.hypot(*(cen - xy).T) < rcut + 1e-3))[0]
+            on = np.nonzero(m.tri_layer == m.layer_names.index(name))[0]
             if not on.size:
                 continue
-            d = np.hypot(qp[on, :, 0] - xy[0], qp[on, :, 1] - xy[1])  # (n_on, 7)
-            vals = np.where((d < rcut)[..., None], spl(np.minimum(d, rcut)), 0.0)  # (n_on,7,nr)
-            iphi = np.einsum("tqj,tq->tj", vals, qw[on])  # (n_on, nr)
+            key, rmax = ("charges", *side, name), dist[on].max() + 1.5 * geom.size.max()
+            if key not in self._radial or self._radial[key].x[-1] < rmax:
+                line = line or self._line(sub, kr)
+                sig = _plate_charge(*line, sub.levels.index(name), plate)
+                # sig ~ exp(-k dz) (level to plate): most of the long real-axis tail (kept for the ring self terms) contributes nothing here
+                keep = np.abs(sig) > 1e-16 * np.abs(sig).max()
+                rr = radii(fr["b"], max(rmax, 0.8 * self.solver.rho_max), np.abs(sub.kk).max())
+                self._radial[key] = CubicSpline(rr, hankel_sum(0, rr, kr[keep], (wt * (wk * sig * kr))[:, keep]) / (2 * np.pi), axis=0)
+            spl, iphi = self._radial[key], np.empty((on.size, nr), complex)
+            close = dist[on] < FAR * geom.size[on] + fr["b"]
+            q = on[close]
+            iphi[close] = np.einsum("tqj,tq->tj", spl(np.hypot(qp[q, :, 0] - xy[0], qp[q, :, 1] - xy[1])), qw[q])
+            q = on[~close]
+            iphi[~close] = spl(dist[q]) * m.area[q][:, None]
             bt, cv = geom.b[on], geom.cV[on]
             ok = bt >= 0
             for j in range(nr):
@@ -467,7 +471,7 @@ class FrillModel:
         area = np.array([ring_area(j, nodes) for j in range(nr)])
         gown = np.stack([_gn(nn, kt, d, rr) for nn in n])  # (n, R)
         Gown = (wj * (ww * 2 * np.pi * rr)) @ gown.T  # (nr, n)
-        Gring, own = None, None
+        Gring, Gfar, own = None, None, None
         if isinstance(fr["seg_up"], list) or isinstance(fr["seg_low"], list):  # split barrel (Mesh.split_barrels): all its segments, whatever their span
             own = {q for q, w in enumerate(geom.vias)
                    if abs(np.hypot(w.xy[0] - xy[0], w.xy[1] - xy[1]) - a) < 1e-6 * a}
@@ -485,7 +489,10 @@ class FrillModel:
                     Gring = (wj * (ww * 2 * np.pi * rr)) @ np.stack([_gn_ring(nn, kt, d, rr, a) for nn in n]).T
                 G = Gring
             else:
-                G = np.outer(area, [_gn(nn, kt, d, np.array([dist]))[0] for nn in n])
+                if Gfar is None:
+                    rv = np.hypot(*(np.array([w.xy for w in geom.vias], float) - xy).T)
+                    Gfar = np.stack([_gn(nn, kt, d, np.maximum(rv, a)) for nn in n])  # (n, segments)
+                G = np.outer(area, Gfar[:, mseg])
             Az = -MU0 * (G @ (epsn / d * np.cos(kn * zp) * cn))  # (nr,) Int w_j A_z dA per unit current
             C[nb + mseg, o:o + nr] += 1j * omega * EPS0 * eps_s * (-1j * omega) * Az * nz
 

@@ -55,6 +55,7 @@ from .constants import C0, EPS0
 from .greens import _csqrt_re_pos
 from .integrals import TRI7_BARY, TRI7_W, quad_points
 from .layered import LayeredGreens
+from .radial import Radial
 
 
 def _j0(x):
@@ -435,22 +436,14 @@ class ViaWave:
                 kr, wk, pc, sp = cache[s, sd]
                 key = (s, sd, tuple(nodes))
                 if key not in cache:
-                    cache[key] = fm.ring_spectra(kr, nodes) * (wk * kr / (2 * np.pi))
-                    cache[key, "R"] = {}
-                wt, Rs = cache[key], cache[key, "R"]
-                rows = self.pieces[s][1]
-                seg = np.array([r[0] for r in rows])
-                dist = np.round(np.hypot(*(self.xy[seg] - np.asarray(fr["xy"])).T), 12)
-                for d in np.unique(dist):
-                    if d > fr["b"] + 15 * float(np.sum(self.secs[s].g.t)):
-                        continue
-                    if d not in Rs:
-                        Rs[d] = (wt * _j0(kr * d)) @ pc.T  # (nr, functions)
-                        Rs[d][0] += sp * (d <= nodes[0] * (1 + 1e-6))
-                    R = Rs[d]
-                    for q in np.nonzero(dist == d)[0]:
-                        v, sn, c0, c1 = rows[q]
-                        Cl[v, o:o + nr] += sd * (c0 * R[:, 2 * sn] + c1 * R[:, 2 * sn + 1])
+                    wt = fm.ring_spectra(kr, nodes) * (wk * kr / (2 * np.pi))
+                    cache[key] = Radial(0, kr, (wt[:, None] * pc[None]).reshape(-1, kr.size), fr["b"], k0 * np.sqrt(np.abs(eps).max()))
+                v, sn, c0, c1 = (np.array(q) for q in zip(*self.pieces[s][1]))
+                d = np.hypot(*(self.xy[v] - np.asarray(fr["xy"])).T)
+                R = cache[key](d).reshape(v.size, nr, -1)
+                R[:, 0] += np.where(d <= nodes[0] * (1 + 1e-6), 1.0, 0.0)[:, None] * sp
+                i = np.arange(v.size)
+                np.add.at(Cl[:, o:o + nr], v, sd * (c0[:, None] * R[i, :, 2 * sn] + c1[:, None] * R[i, :, 2 * sn + 1]))
         Cl += fm.lin_ends  # FrillModel.blocks ran just before at the same frequency
         if fm.uneven is not None:
             Cl += fm._uv[nv:]

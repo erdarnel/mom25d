@@ -29,20 +29,21 @@ and P and X only see the TM and TE transmission lines of the section on each sid
     <f, E_g> = Int P(level) div f dA + Int f . (z x grad X(level)) dA             for the traces,
     vertical currents: the total (conduction + displacement) current through the plate, weighted with P.
 
-Same signs and symmetry as FrillModel, whose C and F they extend. Pairs of antipads further apart than their radii + CUT
-section heights are left out. The plane has zero thickness.
+Same signs and symmetry as FrillModel, whose C and F they extend. The plane has zero thickness.
 """
 
 import numpy as np
 from scipy.interpolate import CubicSpline
+from scipy.sparse import coo_matrix, csr_matrix
 from scipy.special import jvp
 
 from .bessel import ENABLED, NMAX, SMALL, j0, j1, jv
 from .aperture import _input_admittance, _plane_currents
 from .constants import C0, EPS0, MU0
 from .integrals import TRI7_BARY, TRI7_W, quad_points
+from .radial import Radial, hankel_sum, radii
 
-CUT = 15.0
+FAR = 12.0  # triangles further from an antipad than this many times their size: the field in their middle only
 
 
 def radial_q(j, t):
@@ -260,8 +261,6 @@ class UnevenField:
                         continue
                     dx, dy = self.xy[l] - self.xy[k]
                     d = float(np.hypot(dx, dy))
-                    if d > self.hole[k].b + self.hole[l].b + CUT * sum(t):
-                        continue
                     ck = self.cols(k)
                     key = (s, sd, sg, id(self.hole[k]), id(self.hole[l]), fr2["nr"], round(dx, 10), round(dy, 10))
                     if key not in self_done:
@@ -295,76 +294,85 @@ class UnevenField:
         fm = self.fm
         sol = fm.solver
         st, m, geom = fm.stack, sol.mesh, sol.via_geometry()
-        k0 = None
-        tabs = {}
+        k0, tabs = fm._k0, {}
+        # basis functions from integrals over triangles: charge, and f = cA (r - vertex)
+        slot, corner = np.nonzero(geom.b >= 0)
+        B = [csr_matrix((v[slot, corner], (geom.b[slot, corner], slot)), (len(C), m.area.size))
+             for v in (geom.cV, geom.cA, geom.cA * m.verts[..., 0], geom.cA * m.verts[..., 1])]
         qp = quad_points(m.verts, TRI7_BARY)
         nr, nq = self.spec[1:]
         self.ends = np.zeros((2 * geom.nv, self.n0 + self.n), complex)
-        for k, fr in enumerate(self.frills):
+        if geom.nv:  # end charges per area: pulses +1 / -1, linear functions +1 at both ends
+            pad = np.nonzero(geom.pad_pos >= 0)[0]
+            D = coo_matrix(np.hstack([geom.Dvia, np.abs(geom.Dvia)])[geom.pad_pos[pad]].T)
+            ends = csr_matrix((D.data, (D.row, pad[D.col])), (2 * geom.nv, m.area.size))
+        for k in range(len(self.frills)):
             h, xy = self.hole[k], self.xy[k]
-            for sd, s, eps, t, far, plate in fm.sides[k]:
+            tri = np.zeros((4, m.area.size, self.ns), complex)
+            for sd, s, eps, *_ in fm.sides[k]:
                 S = self._sides[s, sd]
-                k0 = fm._k0
-                rcut = h.b + CUT * float(sum(t))
-                # whole basis functions only: P and X of an "h" shape fall slowly, their fields cancel only over both triangles
-                near = np.hypot(*(m.centroid - xy).T) < rcut
-                near &= np.isin(m.tri_layer, [q for q, n in enumerate(m.layer_names) if st.section(n) == s])
-                full = near[m.tp] & (near[m.tm] | (m.tm < 0))
+                dist = np.hypot(*(m.centroid - xy).T)
+                kmax = k0 * np.sqrt(np.abs(eps).max())
                 for name in m.layer_names:
                     if st.section(name) != s:
                         continue
                     lev = m.layer_names.index(name)
-                    on = np.nonzero(near & (m.tri_layer == lev))[0]
-                    if not on.size:
+                    every = m.tri_layer == lev
+                    if not every.any():
                         continue
                     key = (id(h), s, sd, name)
-                    if key not in tabs:
+                    rmax = dist[every].max() + 1.5 * geom.size.max()
+                    if key not in tabs or tabs[key]["rmax"] < rmax:
                         src = S["sec"].metals[name]
                         # voltage at the level per volt in the plane = -+ plate current per unit current at the level
                         Ih, Ie = _plane_currents(S["sec"], S["kr"], k0, src, "up" if sd > 0 else "dn")
-                        rmax = rcut + 1.5 * geom.size.max()
-                        rr = np.linspace(0, 2 * h.b, 90)  # steps b / 45, further out 4 % of r
-                        rr = np.r_[rr[:-1], np.geomspace(2 * h.b, rmax, max(int(np.log(rmax / (2 * h.b)) / 0.04), 4))]
+                        rmax = max(rmax, 0.8 * sol.rho_max)
+                        rr = radii(h.b, rmax, kmax)
                         rr[0] = 1e-6 * h.b
                         T = self._tf(S, k)
-                        tabs[key] = {}
+                        tabs[key] = {"rmax": rmax}
                         keep = np.abs(Ie) + np.abs(Ih) > 1e-11 * (np.abs(Ie) + np.abs(Ih)).max()
                         kk = S["kr"][keep]
                         for mm in self.ms:
                             W = T[mm][:, keep] * S["wk"][keep]
                             W = np.concatenate([W[:nr + nq] * (-sd * Ie[keep]), W[nr + nq:] * (-sd * Ih[keep])])
-                            cp = kk.imag != 0
-                            V = _bessel(mm, np.multiply.outer(rr, kk[cp])) @ W[:, cp].T
-                            V = V + _bessel(mm, np.multiply.outer(rr, kk[~cp].real)) @ W[:, ~cp].T
-                            tabs[key][mm] = CubicSpline(rr, V, axis=0)
-                    p = qp[on] - xy
-                    r = np.hypot(p[..., 0], p[..., 1])
-                    ph = np.arctan2(p[..., 1], p[..., 0])
-                    w = TRI7_W[None, :] * m.area[on][:, None]
-                    r = np.maximum(r, 1e-6 * h.b)
-                    er = np.stack([np.cos(ph), np.sin(ph)], -1)
-                    ep = np.stack([-er[..., 1], er[..., 0]], -1)
-                    rho = qp[on][:, None] - m.verts[on][:, :, None]  # (n, 3, 7, 2)
-                    bt = geom.b[on]
-                    ok = (bt >= 0) & full[bt]
-                    if geom.nv:
-                        pad = geom.pad_pos[on] >= 0
-                        D = np.zeros((2 * geom.nv, on.size))  # end charges per area: pulses +1 / -1, linear functions +1 at both ends
-                        D[:, pad] = np.hstack([geom.Dvia, np.abs(geom.Dvia)])[geom.pad_pos[on[pad]]].T
-                    val = {mm: tabs[key][mm](r) for mm in self.ms}
-                    der = {mm: tabs[key][mm](r, 1) for mm in self.ms}
-                    for i, (kind, mm, j, sn) in enumerate(self.shapes):
-                        c, dc = (np.sin(mm * ph), mm * np.cos(mm * ph)) if sn else (np.cos(mm * ph), -mm * np.sin(mm * ph))
-                        _, row, _ = self.P[i]
-                        P = val[mm][..., row] * (dc if kind == "h" else c)
-                        if geom.nv and pad.any():
-                            self.ends[:, self.n0 + k * self.ns + i] += D[:, pad] @ (P * w).sum(1)[pad]
-                        v = geom.cV[on] * (P * w).sum(1)[:, None]
-                        if kind == "h":
-                            row = nr + nq + j
-                            E = (der[mm][..., row] * c)[..., None] * ep - (val[mm][..., row] * dc / r)[..., None] * er
-                            v = v + geom.cA[on] * np.einsum("nq,nqd,niqd->ni", w, E, rho)
-                        np.add.at(C[:, self.n0 + k * self.ns + i], bt[ok], v[ok])
+                            tabs[key][mm] = CubicSpline(rr, hankel_sum(mm, rr, kk, W), axis=0)
+                    close = dist < FAR * geom.size + h.b
+                    for on, q, wq in ((np.nonzero(every & close)[0], None, TRI7_W), (np.nonzero(every & ~close)[0], m.centroid, np.ones(1))):
+                        if on.size:
+                            self._triangles(tri, k, tabs[key], on, qp[on] if q is None else q[on][:, None], wq, m.area)
+            o = slice(self.n0 + k * self.ns, self.n0 + (k + 1) * self.ns)
+            C[:len(B[0].indptr) - 1, o] += B[0] @ tri[0] + B[1] @ tri[1] - B[2] @ tri[2] - B[3] @ tri[3]
+            if geom.nv:
+                self.ends[:, o] += ends @ tri[0]
+
+    def _triangles(self, out, k, tab, on, pts, wq, area):
+        """Integrals over the triangles `on` of the field of antipad k (splines tab) at the points pts (n, q, 2), weights wq, added to out
+        (4, triangles, shapes): potential, E . r, E_x, E_y."""
+        h, xy, (nr, nq) = self.hole[k], self.xy[k], self.spec[1:]
+        p = pts - xy
+        r = np.maximum(np.hypot(p[..., 0], p[..., 1]), 1e-6 * h.b)
+        ph = np.arctan2(p[..., 1], p[..., 0])
+        w = wq[None, :] * area[on][:, None]
+        ex, ey = np.cos(ph), np.sin(ph)
+        for mm in self.ms:
+            V, D = tab[mm](r), tab[mm](r, 1)
+            for sn in (False, True):
+                c, dc = (np.sin(mm * ph), mm * np.cos(mm * ph)) if sn else (np.cos(mm * ph), -mm * np.sin(mm * ph))
+                use = [(i, kind, j) for i, (kind, m_, j, s_) in enumerate(self.shapes) if m_ == mm and s_ == sn]
+                for kind in ("e", "h"):
+                    cols = [i for i, q, _ in use if q == kind]
+                    if not cols:
+                        continue
+                    f = w * (dc if kind == "h" else c)
+                    out[0][np.ix_(on, cols)] += np.einsum("nq,nqa->na", f, V[..., [self.P[i][1] for i in cols]])
+                    if kind == "h":
+                        rows = [nr + nq + j for _, q, j in use if q == "h"]
+                        a, b = D[..., rows] * (w * c)[..., None], V[..., rows] * (w * dc / r)[..., None]  # along phi, along -r
+                        Ex, Ey = -ey[..., None] * a - ex[..., None] * b, ex[..., None] * a - ey[..., None] * b
+                        out[1][np.ix_(on, cols)] += (Ex * pts[..., :1] + Ey * pts[..., 1:]).sum(1)
+                        out[2][np.ix_(on, cols)] += Ex.sum(1)
+                        out[3][np.ix_(on, cols)] += Ey.sum(1)
 
     def vertical(self, pieces, secs, xy, nv):
         """Coupling to the vertical currents, (2 nv, nf): pulses, then linear functions (columns of this class only), with the charges
@@ -376,7 +384,7 @@ class UnevenField:
         cache = {}
         for k in range(len(self.frills)):
             h = self.hole[k]
-            for sd, s, _, _, _, plate in fm.sides[k]:
+            for sd, s, eps, _, _, plate in fm.sides[k]:
                 if s not in pieces or not pieces[s][1]:
                     continue
                 S = self._sides[s, sd]
@@ -393,19 +401,10 @@ class UnevenField:
                 T = self._tf(S, k)
                 for mm in self.ms:
                     key = (s, sd, id(h), mm)
-                    tab = cache.setdefault(key, {})
-                    new = np.array([x for x in np.unique(d) if x not in tab])
-                    if new.size:
-                        W = T[mm][:nrq] * S["wk"]
-                        amp = np.abs(W).max(0) * np.abs(pc).max(0)
-                        kp = amp > 1e-11 * amp.max()
-                        A = W[:, None, kp] * pc[None][:, :, kp]  # (rows, functions, K)
-                        P0 = h.in_plane(mm, new)
-                        for q in np.array_split(np.arange(new.size), new.size // 100 + 1):
-                            V = np.einsum("dk,rfk->drf", _bessel(mm, np.multiply.outer(new[q], S["kr"][kp])), A)
-                            V = V + P0[:, q].T[:, :, None] * sp
-                            tab.update(zip(new[q], V))
-                    V = np.array([tab[x] for x in d])  # (pieces, rows, functions)
+                    if key not in cache:
+                        W = (T[mm][:nrq] * S["wk"])[:, None] * pc[None]  # (rows, functions, K)
+                        cache[key] = Radial(mm, S["kr"], W.reshape(-1, W.shape[-1]), h.b, fm._k0 * np.sqrt(np.abs(eps).max()))
+                    V = cache[key](d).reshape(d.size, nrq, -1) + h.in_plane(mm, d).T[:, :, None] * sp  # (pieces, rows, functions)
                     Vp = V[np.arange(d.size), :, fn]
                     Vl = V[np.arange(d.size), :, fn + 1]
                     for i, (kind, m_, j, sn) in enumerate(self.shapes):

@@ -5,7 +5,7 @@ from scipy.integrate import quad
 from scipy.special import jv, jvp
 
 import mom25d.mesh as M
-from mom25d import Dielectric, Layout, Solver, Stackup, mm
+from mom25d import Dielectric, GHz, Layout, Solver, Stackup, mm
 from mom25d.antipad import FrillModel
 from mom25d.uneven import Hole, _bessel, radial_q, shapes
 
@@ -179,3 +179,31 @@ def test_caged_via_vs_palace(monkeypatch):
     S = caged(2, f)
     assert np.all(np.abs(S[:, 0, 0]) < 0.06)  # Palace 0.253, 0.276
     assert np.angle(S[0, 1, 0] * np.exp(-1j * np.radians(ph[0])), deg=True) > 10
+
+
+def test_antipads_couple_to_the_whole_board():
+    """24 mm line, 0.1 mm above and below a plane, that changes sides six times: antipad= against meshed openings. The potential of an opening at
+    the line was cut off at 15 layer heights, which acted as a voltage in series there (|dS| 0.05 at 10 GHz; decision 109)."""
+    from shapely.geometry import Point
+
+    def board(meshed):
+        st = Stackup([Dielectric(h * mm, 3.0, 0.003) for h in (0.2, 0.1, 0.1)], {"LB": 1, "L1": 3}, "air", planes={"P": 2})
+        lay = Layout()
+        lay.add_plane("P")
+        x = np.linspace(-6, 6, 4)
+        for i, (a, b) in enumerate(zip(x, x[1:])):
+            lay.add_rect(a * mm, -0.12 * mm, b * mm, 0.12 * mm, layer="LB" if i % 2 else "L1")
+            if i < 2:
+                lay.add_via(b * mm, 0, 0.2 * mm, pad=0.4 * mm, top="L1", bottom="LB", antipad=None if meshed else 0.8 * mm)
+                if meshed:
+                    lay.add_aperture("P", Point(b * mm, 0).buffer(0.4 * mm, quad_segs=12), max_cell=0.12 * mm, edge_cell=0.03 * mm)
+        for x in np.arange(-5.5, 6):
+            for s in (-1, 1):
+                lay.add_via(x * mm, s * 1.2 * mm, 0.2 * mm, pad=0.2 * mm, top="P", bottom="gnd")
+        for n, k in (("1", -1), ("2", 1)):
+            lay.add_port(n, (6 * k * mm, 0), (k, 0), 0.24 * mm, 6 * mm, layer="L1")
+        return Solver(lay.mesh(0.25 * mm, edge_cell=0.05 * mm, kind="tri"), st, verbose=False).sweep([0.1 * GHz, 10 * GHz, 30 * GHz], interp=None).S
+
+    d = abs(board(True) - board(False)).max((1, 2))
+    print(d)
+    assert d[0] < 1e-3 and d[1:].max() < 0.02  # at 0.1 GHz 0.09: currents alone fitted in the feeds of every model with an opening (decision 111)
