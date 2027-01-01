@@ -40,7 +40,8 @@ from .tables import TableMaker
 
 LATERAL_RESISTANCE = 10.0  # ohm in series with every source of a lateral port, taken out again afterwards
 TIGHTEST = 1e-5  # smallest tolerance of the tree
-SOLVE_ERROR = 2e-3  # estimated error of S from which on `solve` tightens the tolerance as well (films a few 10 nm thick need it)
+SOLVE_ERROR = 2e-4  # estimated error of S from which on `solve` tightens the tolerance as well (films a few 10 nm thick need it; 2e-3 let
+# a film of 24 nm, eps_r 12 on cells of 1 um through with an estimate of 1.3e-3 and C 2.5 times too large after 1e-11 of noise in the fit)
 TYPICAL_CELL = 5e-6  # [m] the compiled kernels are made for cells of about this size
 ROUNDING = 1e-6  # error of S from the single-precision matrix entries, which the residual does not show
 SMALL_PIVOT = 1e-5  # smaller pivots mean that single precision may have lost too many digits
