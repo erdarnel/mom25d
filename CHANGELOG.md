@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.3.1 — 2027-01-01
+
+Corrections to 0.3.0. **Solve again** models of these kinds; 0.3.0 gives wrong S for them, in most cases without a warning:
+
+- thick copper (`add_thickness`) above a plane opening, below about 5 GHz;
+- vias that pass a plane inside an `add_aperture` opening, and vias beside an opening below about 3 GHz;
+- `antipad=` with layers of about 0.1 mm;
+- feed ports at low frequency in models with a plane opening;
+- `method="hmatrix"` at low frequency or with lines on both sides of a plane;
+- copper loss with a plane above the line;
+- thin films in `mom25d.skeleton` (issue #12).
+
+Models with other vias change slightly (decisions 105, 107).
+
+In detail:
+
 - **Vias through openings of any shape** (decisions 102, 103): a via that passes a plane inside an `add_aperture` opening, alone or with others in one oblong opening, now agrees with Palace as one with `antipad=` does. Pair of vias through two planes with a shared oblong opening, |S11| (linear) at
   10 / 20 / 30 GHz: differential 0.086 / 0.139 / 0.131 (Palace 0.086 / 0.138 / 0.127, 0.3.0: 0.758 / 0.291 / 0.015), common 0.345 / 0.562 / 0.636 (0.338 / 0.543 / 0.623, 0.3.0: 0.612 / 0.417 / 0.688). The barrel is left out of the opening's mesh by itself, coarse openings do. Needs `kind="tri"`.
 - **Changed slightly: stitching vias near plane openings** (decision 103): the charge on their barrels now acts on the opening.
@@ -22,7 +38,7 @@
 - **Fixed: `method="hmatrix"` at low frequency** (decision 102): S off by 0.007 / 0.09 / 0.96 (linear) at 1 / 0.1 / 0.01 GHz on an 8 mm line, without a warning. Now 0.0001 / 0.013 / 0.18, with a warning where the model is smaller than 0.1 / k. The dense and the FFT solver had no such error.
 - **Fixed: FFT solver with a plane opening that all vias pass through** stopped with "need at least one array to concatenate".
 - **Faster below about 1 GHz** (decision 102): kernels of plane openings at 0.01 GHz in 0.4 instead of 55 s, those of one-layer boards in 0.2 instead of 5.5 s. Same values.
-- **Fixed, results change: `mom25d.skeleton`, two metals close above each other** (decision 101). On the default mesh a capacitor with a thin film came out far too small (10 x 10 um, film 40 nm, lower plate 3 um larger: 0.33 of the plate formula instead of 1.06), crossing or
+- **Fixed, results change: `mom25d.skeleton`, two metals close above each other** (decision 101, issue #12). On the default mesh a capacitor with a thin film came out far too small (10 x 10 um, film 40 nm, lower plate 3 um larger: 0.33 of the plate formula instead of 1.06), crossing or
   overlapping lines too, without a warning. The outline of each metal is now a line in the mesh of the other one where they are closer than `cell` / 16 (0.5 um by default). Films of 0.04-0.4 um: C within 2.5 % on the default mesh. Structures without such metals: same mesh,
   but where a metal is nearer to another one than 3 times the spacing of its sheets, C falls by up to some per cent (it was too large there).
 
