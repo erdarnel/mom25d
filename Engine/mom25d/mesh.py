@@ -1167,6 +1167,22 @@ class Mesh:
 
     WALL_BAND = 0.13  # half width of the band round the wall of a barrel in an antipad where its current enters the copper, in radii
 
+    def _quarter(self, v, on, barrel):
+        """The quarter of the barrel's square (trimesh.SQUARES) that belongs to one of its four filaments, else none."""
+        from .trimesh import SQUARES
+
+        (bx, by), a = barrel[1:]
+        for r in SQUARES:
+            c = np.abs(self.centroid - (bx, by)).sum(1)
+            t = np.nonzero(on & (c < r * a))[0]
+            if abs(self.area[t].sum() - 2 * (r * a) ** 2) > 0.2 * a * a:  # corners may have moved a little when points were merged
+                continue
+            d = self.centroid[t] - (bx, by)
+            t = t[np.sum(d * np.sign(np.array(v.xy) - (bx, by)), 1) >= 0.999 * np.abs(d).sum(1)]
+            if abs(self.area[t].sum() - 0.5 * (r * a) ** 2) < 0.1 * a * a:
+                return t
+        return np.zeros(0, int)
+
     def _attach(self, v, li, barrel=None):
         """Triangles of layer li that take the current of via v. barrel (split_barrels): (barrel, axis, radius) of a filament;
         in a barrel that passes an antipad or ends in a port's hole it is its sector of a narrow band along the wall."""
@@ -1179,6 +1195,10 @@ class Mesh:
             p, ref = (c[:, 0] - bx) + 1j * (c[:, 1] - by), (x - bx) + 1j * (y - by)
             t = np.nonzero(on & (np.abs(np.abs(p) - r) <= self.WALL_BAND * r))[0]
             t = t[np.abs(np.angle(p[t] / ref)) <= np.pi * 0.5 * v.drill / r * (1 + 1e-9)]
+            if t.size:
+                return t
+        if barrel is not None and barrel[2] > 0.5 * v.drill and self.xg is None:
+            t = self._quarter(v, on, barrel)
             if t.size:
                 return t
         d2 = (c[:, 0] - x) ** 2 + (c[:, 1] - y) ** 2

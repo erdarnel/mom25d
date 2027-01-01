@@ -287,12 +287,20 @@ def _alone(v, vias, clear=1.3):
     return not any(0 < np.hypot(w.xy[0] - v.xy[0], w.xy[1] - v.xy[1]) < clear * 0.5 * (v.drill + w.drill) for w in vias)
 
 
-HEX_ROOM = 1.15  # copper round a via, in radii, from which on its hole is meshed as a hexagon
+SQUARES = 1.25, 1.0  # half diagonals of the square a via is meshed as, in radii: the first with room for it (decision 107)
 
 
-def _hexagon(v):
-    a = np.arange(7) * np.pi / 3
-    return np.c_[v.xy[0] + 0.5 * v.drill * np.cos(a), v.xy[1] + 0.5 * v.drill * np.sin(a)]
+def _square(v, r):
+    """Corners of the square, closed; the filaments of the barrel sit over the middles of its four quarters."""
+    a = np.arange(5) * np.pi / 2
+    return np.c_[v.xy[0] + 0.5 * v.drill * r * np.cos(a), v.xy[1] + 0.5 * v.drill * r * np.sin(a)]
+
+
+def _square_size(v, vias, copper):
+    """Half diagonal of the via's square in radii; 0: no room."""
+    from shapely.geometry import Point
+
+    return next((r for r in SQUARES if _alone(v, vias, r) and copper.contains(Point(v.xy).buffer(1.05 * r * v.drill / 2))), 0.0)
 
 
 def _ring(v, r):
@@ -362,16 +370,15 @@ def triangulate_layout(layout, max_cell, edge_cell=None, min_angle=20.0, max_asp
 
         # edge band (between the copper edge and the line edge_cell inside)
         # and interior of the non-feed copper
-        offset_lines, band, interior, room = [], None, reg, ()
+        offset_lines, band, interior = [], None, reg
         wall = {k: r for k, v in enumerate(vias) if reg is not None and _passes_opening(layout, v) and (r := _wall_rings(v, vias, reg))}
+        square = {k: _square_size(v, vias, reg) for k, v in enumerate(vias) if k not in wall} if reg is not None else {}
         if e and polys:
             inner = _offset(copper, -e)
             # the edge band of a small pad leaves the wall of the barrel free (decision 105)
             eaten = [Polygon(_ring(vias[k], r[-1])) for k, r in wall.items()]
-            # and leaves room for the hexagon in the hole of every other via
-            room = {k for k, v in enumerate(vias) if k not in wall and reg.contains(Point(v.xy).buffer(HEX_ROOM * v.drill / 2))
-                    and _alone(v, vias, 1.0) and not inner.contains(Point(v.xy).buffer(v.drill / 2))}
-            eaten += [Polygon(_hexagon(vias[k])) for k in room]
+            # and leaves room for the square of every other via
+            eaten += [Polygon(_square(vias[k], r)) for k, r in square.items() if r]
             eaten = [q for q in eaten if not inner.contains(q)]
             if eaten:
                 inner = shapely.union_all([inner.simplify(0.05 * e), *eaten])
@@ -432,13 +439,14 @@ def triangulate_layout(layout, max_cell, edge_cell=None, min_angle=20.0, max_asp
         for ln in offset_lines:
             add(_densify(snap_to_feeds(ln), s_edge, fixed[:0], [], tol, False), False)
         for k, v in enumerate(vias):
-            c = Point(v.xy)
             rings = wall.get(k, ())
             for r in rings:
                 add(_ring(v, r), False)
-            if not rings and interior is not None and (k in room or interior.contains(c.buffer(v.drill / 2))):
-                # hexagon: a few triangles inside the hole, little grading around it
-                add(_densify(_hexagon(v), s_edge, fixed[:0], [], tol, True), True)
+            if square.get(k):  # four triangles in the hole, one per filament of the barrel
+                q = _square(v, square[k])
+                add(q, False)
+                for p in q[:4]:
+                    add(np.array([v.xy, p]), False)
 
         lay_nodes, lay_tris = [], []
         if P:

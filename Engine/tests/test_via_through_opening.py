@@ -194,8 +194,8 @@ def test_small_pad_does_not_depend_on_the_angle_of_the_board(hole):
 
 
 def test_via_in_a_narrow_line_does_not_depend_on_the_angle_of_the_board():
-    """0.15 mm via in a 0.2 mm line, edge cells of 0.05 mm: no room for the hexagon in the hole beside the edge band, and the inductance of
-    the via was 20 % low or 10 % high (|S21| 0.081 to 0.115 at 25 GHz, 0.105 with fine cells)."""
+    """0.15 mm via in a 0.2 mm line, edge cells of 0.05 mm: the triangles in the hole lay as they fell, and the inductance of the
+    via was 20 % low or 10 % high (|S21| 0.081 to 0.115 at 25 GHz). With the wall resolved, 8 filaments and cells of 0.01 mm: 0.1034; here 3 % less."""
     from mom25d import GHz
 
     st = Stackup([Dielectric(0.2 * mm, 3.7)], {"L1": 1}, "air")
@@ -207,4 +207,4 @@ def test_via_in_a_narrow_line_does_not_depend_on_the_angle_of_the_board():
         lay.add_polygon(LineString([(-2 * c * mm, -2 * s * mm), (2 * c * mm, 2 * s * mm)]).buffer(0.1 * mm, cap_style="flat"), layer="L1")
         lay.add_via(0, 0, 0.15 * mm, pad=0.15 * mm, top="L1", bottom="gnd")
         S = Solver(lay.mesh(0.25 * mm, edge_cell=0.05 * mm, kind="tri"), st, verbose=False, method="dense").sweep([25 * GHz], interp=None).S
-        assert abs(S[0, 1, 0]) == pytest.approx(0.105, abs=0.008)
+        assert abs(S[0, 1, 0]) == pytest.approx(0.1005, abs=0.0015)
