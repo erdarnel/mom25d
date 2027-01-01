@@ -1503,6 +1503,8 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     - Cost of `FILM_MEDIUM`: 2-12 parallel lines (6 um wide, 300 um long, 1.7-8.7 k unknowns) over a ground with 2 um oxide, plan + one frequency: 0.3 / 1.2 / 2.5 s at medium 4, x1.06-1.11 at 16, |dS| 1e-4; with 15 um oxide the film rule is not used (same time).
     - Open: eps_r 25 (reflection 0.72 needs more than `IMAGES` = 4 images); cost on models above 10 k unknowns not measured.
 
+119. **Port barrels: `pitch` argument, smaller barrels instead of an error** (2027-01-01; `Structure.add_port(pitch=)`, `PORT_SHRINK`, `_port_row`; issue #15, test `test_port_barrels_fit_between_neighbours`). A port line along a strip 1 um wide with neighbours 0.6 um away moved its barrels inwards (conductors ahead of the line) and the added metal joined the neighbour: `ValueError`, the only way round was changing `PORT_PITCH` for all ports. Now `pitch` [m] sets the distance of one port's barrels (no retry with it), and without it the barrels shrink to 0.7, 0.5 and 0.35 of their diameter while the added metal joins two conductors; the error remains if 0.35 does not fit.
+
 ## Validation baseline (keep these numbers when changing things)
 
 - εr=1 slab vs images: < 1e-6 (relative to 1/4πR), 1–30 GHz.
