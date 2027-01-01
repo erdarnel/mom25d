@@ -56,6 +56,7 @@ ENTRY_SECTIONS = (NEAR_ENTRY, CHARGE_ENTRY, SHEET_ENTRY, INCIDENCE, CONTINUITY, 
 PIVOT_MIN = 3e-3  # smallest pivot of a potential, relative to the admittance of the branches at its cell
 RING_MIN = 0.12  # lower limit of `ring`: narrower rings about double the error
 SHEET_FREQ = 5e9  # Hz, frequency of the sheet coupling in the witness form
+IMAGE_RATIO = 1.5  # distances of the images integrated in closed form grow by this factor, see `BoxTree._find_images`
 WITNESS_DZ2 = 1e-2  # um^2, added to the squared height difference in the witness form
 NO_INTS = np.zeros(0, np.int32)
 NO_REALS = np.zeros(0, np.float32)
@@ -490,7 +491,12 @@ class BoxTree:
 
     def _find_images(self, tables):
         """Choose the images that are integrated in closed form, see `GreenTable.split`: for every pair of levels whose
-        nearest image is much closer than the largest cell is long. Images further away are smooth enough."""
+        nearest image is much closer than the largest cell is long. Images further away are smooth enough.
+
+        The distances nearest * IMAGE_RATIO ** k stay close to the nearest image. A thin film of high permittivity has
+        its many reflections there, and spreading the images out to the cell size (ratio up to 2.5) left the
+        least-squares fit of `GreenTable.split` ill-conditioned: C of a 40 nm film of eps_r 9 in eps_r 4.1 was +16 %, of
+        24 nm with eps_r 12 -33 %, now +0.4..+2 %."""
         cells = self.cells
         n_levels = len(cells.arrays.level_z)
         size = np.zeros(n_levels)
@@ -502,7 +508,7 @@ class BoxTree:
             nearest = min((matrix[i, j] for matrix in all_nearest), default=np.inf)
             largest = max(size[i], size[j])
             if nearest < IMAGE_RANGE * largest:
-                ratio = max(2, (largest / nearest) ** (1 / IMAGES))
+                ratio = IMAGE_RATIO
                 distance = nearest * ratio ** np.arange(IMAGES)
                 distance = distance[distance < largest]
                 distances[:len(distance), i, j] = distances[:len(distance), j, i] = distance

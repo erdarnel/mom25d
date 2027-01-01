@@ -501,6 +501,20 @@ def test_thin_film_with_any_mesh(film, eps, margin, sizes):
     assert C == pytest.approx(EPS0 * (eps * 600 * um**2 / film + (eps + 4.1) / 2 * fringe), rel=0.065, abs=0)
 
 
+@pytest.mark.parametrize("film, eps", [(0.04 * um, 9), (0.04 * um, 12), (0.024 * um, 12), (0.1 * um, 25)])
+@pytest.mark.parametrize("sizes", SIZES[:2])
+def test_thin_high_k_film(film, eps, sizes):
+    """Films thinner than 100 nm of a permittivity well above the oxide (decision 117): the images close to the film are
+    part of the fit of `GreenTable.split`; with a wide spacing C came out +16 % (9), +8 % (12), -33 % (24 nm, 12) on the default mesh."""
+    chip = Structure([Slab(5 * um, 4.1), Slab(film, eps), Slab(10 * um, 4.1)])
+    chip.add_metal("low", 4.5 * um, 0.5 * um, SIGMA)
+    chip.add_metal("high", 5 * um + film, 0.5 * um, SIGMA)
+    chip.add_polygon("low", box(-5, -5, 35, 25))
+    chip.add_polygon("high", box(0, 0, 30, 20))
+    chip.add_port("P1", "high", "low", line=across(0, 5, 15))
+    assert film_capacitance(chip, **sizes) == pytest.approx(EPS0 * eps * 600 * um**2 / film, rel=0.06, abs=0)
+
+
 @pytest.mark.parametrize("low, high", [
     (box(0, 0, 40, 20), box(20, 5, 60, 15)),
     (box(0, 0, 40, 22).difference(box(30, 8, 36, 14)), box(2, 2, 38, 20)),
