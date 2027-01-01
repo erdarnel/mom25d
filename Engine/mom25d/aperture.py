@@ -537,7 +537,7 @@ class ApertureModel:
     # -------------------------------------------------- vertical currents
     def _vertical_sources(self):
         """Vertical currents of the main mesh: list of (unknown index, xy (P,2)
-        sub-filament points, weights (P,), z0, z1, direction +1 up / -1 down)."""
+        sub-filament points, weights (P,), z0, z1, direction +1 up / -1 down, names of the lower and the upper level)."""
         sol, m, st = self.solver, self.solver.mesh, self.solver.stack
         out = []
         z = {n: st.level_z(n) for n in m.layer_names + list(st.planes)}
@@ -548,13 +548,14 @@ class ApertureModel:
         if getattr(m, "n_walls", 0):
             w = np.nonzero(m.wall)[0]
             zl = np.array([st.level_z(n) for n in m.layer_names])
-            za, zb = zl[m.tri_layer[m.tp[w]]], zl[m.tri_layer[m.tm[w]]]
+            la, lb = m.tri_layer[m.tp[w]], m.tri_layer[m.tm[w]]
+            za, zb = zl[la], zl[lb]
             p0, p1 = m.nodes[m.edge_nodes[w, 0]], m.nodes[m.edge_nodes[w, 1]]
             fr = (np.arange(4) + 0.5) / 4
             for i, e in enumerate(w):
                 pts = p0[i] + fr[:, None] * (p1[i] - p0[i])
                 out.append((e, pts, np.full(4, m.edge_len[e] / 4), min(za[i], zb[i]), max(za[i], zb[i]),
-                            1.0 if zb[i] > za[i] else -1.0, ()))
+                            1.0 if zb[i] > za[i] else -1.0, tuple(m.layer_names[q] for q in ((la[i], lb[i]) if zb[i] > za[i] else (lb[i], la[i])))))
         return out
 
     @staticmethod
@@ -731,20 +732,21 @@ class ApertureModel:
             charges = {}  # level -> [(column, sign, segment, its end)]
             for idx, xy, wv, za, zb, sg, ends in vert:
                 fields = []  # (sign, field) of endless filaments
-                if ends:  # a via: current from its upper end to the plane less that from its lower end to the plane
-                    for end, name, z, sign in (("top", ends[1], zb, 1.0), ("bottom", ends[0], za, -1.0)):
-                        sign = sign if side == "up" else -sign
-                        if abs(z - z0) < 1e-12:
-                            continue
-                        if zhi is not None and abs(z - (zhi if side == "up" else zlo)) < 1e-12:  # on to the other plane: parallel-plate TEM
-                            fields.append((sign, tem))
-                        else:
-                            fields.append((sign, S["vkern"][name].filament))
-                            charges.setdefault(name, []).append((colmap[idx], -sg * sign, m.via_segments[idx - m.n_basis], end))
-                else:
-                    fields.append((1.0, lambda rho: self._hphi(rho, za, zb, z0, zlo, zhi)))
-                rad = 0.5 * m.vias[m.via_segments[idx - m.n_basis]["via"]].drill if ends else 0.0
-                if ends and min(abs(za - z0), abs(zb - z0)) < 1e-12:  # it ends on this plane
+                via = idx >= m.n_basis  # else the side wall of a thick copper edge
+                # current from its upper end to the plane less that from its lower end to the plane
+                for end, name, z, sign in (("top", ends[1], zb, 1.0), ("bottom", ends[0], za, -1.0)):
+                    sign = sign if side == "up" else -sign
+                    if abs(z - z0) < 1e-12:
+                        continue
+                    if zhi is not None and abs(z - (zhi if side == "up" else zlo)) < 1e-12:  # on to the other plane: parallel-plate TEM
+                        fields.append((sign, tem))
+                    elif not via:  # its charge lies on the edge, where it cancels that of the two sheets (decision 112)
+                        fields.append((sign, S["vkern"][name]))
+                    else:
+                        fields.append((sign, S["vkern"][name].filament))
+                        charges.setdefault(name, []).append((colmap[idx], -sg * sign, m.via_segments[idx - m.n_basis], end))
+                rad = 0.5 * m.vias[m.via_segments[idx - m.n_basis]["via"]].drill if via else 0.0
+                if via and min(abs(za - z0), abs(zb - z0)) < 1e-12:  # it ends on this plane
                     xy, rad = self._spread(m.via_segments[idx - m.n_basis]["via"], tree_a, tree_n, sza.max())
                     wv = np.full(len(xy), 1 / len(xy))
                 vals = sum(sg * wp * around(p, rad, lambda rho: sum(sign * f(rho) for sign, f in fields)) for p, wp in zip(xy, wv))

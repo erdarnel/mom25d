@@ -227,3 +227,31 @@ def test_resolved_wall():
 
     assert s21(True) == pytest.approx(0.351, abs=0.003)
     assert s21(False) == pytest.approx(0.371, abs=0.005)
+
+
+@pytest.mark.parametrize("via", [False, True])
+def test_thick_copper_over_an_opening_at_low_frequency(via):
+    """35 um copper, 0.2 mm above a slot, or with a via through an opening: |S11| (slot) and the phase of S21 go as f. The current of the side walls
+    had the field of a homogeneous section, which left a charge in loops of magnetic current: |S11| 0.54 at 0.6 GHz, |S| 1.1 (decision 112)."""
+    st = Stackup([Dielectric(0.2 * mm, e, 0.003) for e in (3.7, 3.7, 3.0)] + [Dielectric(0.035 * mm, 1.0)], {"LB": 1, "L1": 3, "T": 4}, "air", planes={"P": 2})
+    lay = Layout()
+    lay.add_plane("P")
+    lay.add_rect(-4 * mm, -0.15 * mm, (0.15 if via else 4) * mm, 0.15 * mm, layer="L1")
+    if via:
+        lay.add_rect(-0.15 * mm, -0.15 * mm, 4 * mm, 0.15 * mm, layer="LB")
+        lay.add_via(0, 0, 0.15 * mm, pad=0.25 * mm, top="L1", bottom="LB")
+    a, b = (0.4, 0.4) if via else (1.5, 0.5)
+    lay.add_aperture("P", box(-a * mm, -b * mm, a * mm, b * mm), max_cell=0.12 * mm, edge_cell=0.04 * mm)
+    lay.add_thickness("L1", "T", t=0.035 * mm)
+    lay.add_port("1", (-4 * mm, 0), "-x", 0.3 * mm, 8 * mm, layer="L1")
+    lay.add_port("2", (4 * mm, 0), "+x", 0.3 * mm, 8 * mm, layer="LB" if via else "L1")
+    f = np.array([0.3, 0.6, 1.0, 2.0])
+    sol = Solver(lay.mesh(0.25 * mm, edge_cell=0.05 * mm, kind="tri"), st, verbose=False, method="dense")
+    assert sol.v_weight > 0  # the opening is far from the cuts of the feeds (decision 111)
+    S = sol.sweep(f * 1e9, interp=None).S
+    phase = np.degrees(np.angle(S[:, 1, 0])) / f
+    print(abs(S[:, 0, 0]), phase)
+    assert np.ptp(phase) < 0.3
+    assert np.linalg.svd(S, compute_uv=False).max() < 1.001
+    if not via:
+        assert np.ptp(abs(S[:, 0, 0]) / f) < 0.003

@@ -1118,17 +1118,19 @@ class Solver:
         self._pair_ports(pairs)
 
     def _opening_at_a_feed(self):
-        """Is an opening of a plane next to the section of a feed line within 4 line heights of the feed?"""
+        """Is an opening of a plane next to the section of a feed line within a line height of the cuts used for the wave fit?"""
         from shapely.geometry import MultiPoint
 
         st = self.stack
         for p, port in enumerate(self.ports):
             s = st.section(port.layer)
             hp = st.return_line(port.layer)[0] if self.above[p] else st.level_h(port.layer)
-            feed = MultiPoint(port.corners()).convex_hull
+            margin = port.margin if port.margin is not None else max(1.5 * port.width, 4 * hp)  # as in PortModel
+            s0, s1 = sorted((margin, port.s_gap - margin))
+            feed = MultiPoint([tuple(port.point(a, t)) for a in (s0, s1) for t in (-port.width / 2, port.width / 2)]).convex_hull
             for lo, hi, region, *_ in getattr(self.mesh.layout, "apertures", []):
                 faces = {st.planes[q] for q in (lo, hi) if q in st.planes}
-                if faces & {st.bounds[s], st.bounds[s + 1]} and region.distance(feed) < 4 * hp:
+                if faces & {st.bounds[s], st.bounds[s + 1]} and region.distance(feed) < hp:
                     return True
         return False
 
