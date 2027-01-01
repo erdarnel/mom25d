@@ -660,6 +660,30 @@ def test_facing_side_walls():
     assert _outward(xy, tri)[0] == pytest.approx([-1, -1])
 
 
+def _mutual_capacitance(width, thickness, gap, **mesh):
+    """Capacitance per metre between two parallel lines over a ground (from two lengths), pF/m."""
+    values = []
+    for length in (10, 20):
+        chip = Structure([Slab(40 * um, 4.0)], bottom="gnd")
+        chip.add_metal("M", 5 * um, thickness * um, 5.8e7)
+        for name, x in (("P1", 0), ("P2", width + gap)):
+            chip.add_polygon("M", box(x, 0, x + width, length))
+            chip.add_port(name, "M", "gnd", line=((x * um, 0), ((x + width) * um, 0)))
+        S = chip.solver(chip.mesh(**mesh)).solve([1 * GHz])[0][0]
+        Y = np.linalg.solve(np.eye(2) + S, np.eye(2) - S) / 50
+        values.append(-Y[0, 1].imag / (2 * np.pi * GHz))
+    return (values[1] - values[0]) / 10e-6 * 1e12
+
+
+@pytest.mark.parametrize("edge, rel", [(0.08, 0.04), (0.3, 0.20)])
+def test_narrow_lines_get_edge_cells(edge, rel):
+    """Lines 1 um wide, 0.24 um apart (issue 14): they had one cell across whatever `edge`, 84 pF/m against 141 (2-D finite
+    differences). Now the edge cell is applied: 143 pF/m with 0.08 um, 119 with the default 0.3 um."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        assert _mutual_capacitance(1, 0.49, 0.24, edge=edge * um) == pytest.approx(141, rel=rel, abs=0)
+
+
 def test_port_across_a_gap():
     """Resistance and inductance of a loop at low frequency against the direct-current resistance and the formula for
     a square loop of rectangular wire (Grover)."""

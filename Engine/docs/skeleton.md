@@ -215,8 +215,9 @@ of a few micrometres.
   of lines at a gap smaller than the metal thickness, the capacitance may be
   off. Two bars of 2 um x 2 um, 0.5 um apart, against a 2-D solver: -22 % with
   2 sheets on the default mesh, -9 % with `sheets=4, edge=0.15*um`, -6 % with
-  `edge=0.08*um`. Lines of 1 um get one cell across on the default mesh (-40 %
-  at a gap of 0.24 um), use a smaller `cell` there. A warning tells where a gap
+  `edge=0.08*um`. Lines of 1 um 0.24 um apart: -16 % on the default mesh, +1 % with
+  `edge=0.08*um` (2 sheets; -7 % with 4 sheets). Conductors narrower than 0.6 um
+  still get one cell across. A warning tells where a gap
   is below half the thickness. The inductance may be off at low frequencies (9 %
   for two lines 2 um wide, 3 um thick and 2 um apart at 1 GHz).
 - Vias are quasi-static filaments, as with `Solver(vias="quasi-static")`. On a

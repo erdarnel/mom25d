@@ -929,6 +929,9 @@ def _move_onto_rungs(plan):
 
 
 # ---------------------------------------------------------------- signal conductor
+NARROW_WIDTH = 0.6  # [um] a conductor narrower than this has a single cell across
+
+
 def conductor_plan(polygon, vias, options, level_edges):
     """Plan of one signal conductor.
 
@@ -980,9 +983,10 @@ def _conductor_depths(edge_cell, width, second=0.0):
     """Distances of the points from one edge of a conductor of the given width.
 
     None on a narrow conductor, which has a single cell across; else the edge cell and, if it fits, a
-    second line at `second` edge cells.
+    second line at `second` edge cells. Below `NARROW_WIDTH` (1.3 um until decision 120) a conductor had one cell
+    across whatever `edge`: two lines 1 um wide 0.24 um apart gave 84 pF/m between them for 141.
     """
-    if width < 2.0 * edge_cell or width < 1.3:
+    if width < 2.0 * edge_cell or width < NARROW_WIDTH:
         return []
     if second and second * edge_cell < 0.4 * width:
         return [edge_cell, second * edge_cell]

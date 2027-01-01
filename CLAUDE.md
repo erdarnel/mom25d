@@ -1506,6 +1506,9 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
 
 119. **Port barrels: `pitch` argument, smaller barrels instead of an error** (2027-01-01; `Structure.add_port(pitch=)`, `PORT_SHRINK`, `_port_row`; issue #15, test `test_port_barrels_fit_between_neighbours`). A port line along a strip 1 um wide with neighbours 0.6 um away moved its barrels inwards (conductors ahead of the line) and the added metal joined the neighbour: `ValueError`, the only way round was changing `PORT_PITCH` for all ports. Now `pitch` [m] sets the distance of one port's barrels (no retry with it), and without it the barrels shrink to 0.7, 0.5 and 0.35 of their diameter while the added metal joins two conductors; the error remains if 0.35 does not fit.
 
+120. **Edge cells on conductors down to 0.6 um** (2027-01-01; `ladders.NARROW_WIDTH`, issue #14; test `test_narrow_lines_get_edge_cells`). `_conductor_depths` gave a conductor narrower than 1.3 um a single cell across whatever `edge`. Two lines of 1 x 0.49 um at a gap of 0.24 um: 84 pF/m between them against 141 (2-D finite differences). With the floor at 0.6 um (and `width >= 2 x edge cell` as before): default edge 0.3 um 119 pF/m (-16 %), 0.15 um 134 (-5 %), 0.08 um 143 (+1.2 %). Lines 1 um at 1 um gap: 49.7 -> 57.9 pF/m (fine mesh 57.1); 0.8 um at 0.3 um gap: 77.3 -> 110.9 (fine 107); a lone line 1 um wide, C to ground -2.3 % -> -0.3 % with edge 0.08 um. Cost: 52 -> 212 unknowns for two 1 um lines of 20 um length. Full suite 541 passed, 2 skipped.
+    - Open: `sheets=4` is lower than `sheets=2` for thick lines close together (-7 % against +1.2 % at edge 0.08 um); two bars of 2 x 2 um at 0.5 um are still -6 % (4 sheets, edge 0.08 um), as the widening of the sheets overlaps (issue #14, first case).
+
 ## Validation baseline (keep these numbers when changing things)
 
 - εr=1 slab vs images: < 1e-6 (relative to 1/4πR), 1–30 GHz.
