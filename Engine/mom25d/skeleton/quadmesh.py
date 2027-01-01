@@ -79,8 +79,8 @@ def quad_mesh(polygon, vias=(), edge=0.3, cell=8.0, largest=20.0, aspect=30.0, g
     aspect: largest ratio of the cell length to the width of the conductor.
     ground: mesh the metal as a ground plane under `signal`, the union of the signal metals. Without
         `signal` it is meshed like a conductor.
-    film: metal that faces this level across a film much thinner than the cells; its outline becomes a
-        line of the mesh.
+    film: metals that face this level across a film much thinner than the cells, one shape or a list; the
+        outline of each becomes a line of the mesh.
     tuning: replaces values of `TUNING`.
 
     Returns the nodes (n, 2) in um, the triangles (m, 3) and the cell number of every triangle (m,): two
@@ -89,7 +89,8 @@ def quad_mesh(polygon, vias=(), edge=0.3, cell=8.0, largest=20.0, aspect=30.0, g
     fallback mesh and raises ValueError if that is not valid either.
     """
     options = mesh_options(edge, cell, largest, aspect, signal if ground else None, tuning)
-    options.film = film
+    options.films = [film] if hasattr(film, "geom_type") else list(film or ())
+    options.film = shapely.union_all(options.films) if options.films else None
     if not polygon.is_valid:  # metal that overlaps, touches along a side or crosses itself
         polygon = shapely.union_all(shapely.make_valid(shapely.get_parts(polygon)))
     pieces = [_without_dust(piece) for piece in parts(polygon)]
@@ -102,7 +103,7 @@ def quad_mesh(polygon, vias=(), edge=0.3, cell=8.0, largest=20.0, aspect=30.0, g
     for piece in pieces:
         own_vias = [via for via in vias if piece.distance(Point(via[0], via[1])) < 1e-6]
         points, corners, lines = _mesh_piece(piece, own_vias, options, level_edges)
-        numbers = pair_triangles(points, corners, lines)
+        numbers = pair_triangles(points, corners, lines, options.films)
         nodes.append(points)
         triangles.append(corners + n_nodes)
         cells.append(numbers + n_cells)
@@ -139,7 +140,8 @@ def _without_dust(polygon):
 
 def _mesh_piece(polygon, vias, options, level_edges):
     """Checked mesh of a single polygon: points, triangles and the segments meant as cell borders."""
-    if options.film is not None and options.signal is None and polygon.buffer(-0.05).intersects(shapely.boundary(options.film)):
+    if options.film is not None and options.signal is None and any(
+            polygon.buffer(-0.05).intersects(shapely.boundary(film)) for film in options.films):
         try:
             points, triangles, lines = _planned_mesh(polygon, vias, options, level_edges, True)
             if not find_fault(polygon, points, triangles):
@@ -296,16 +298,23 @@ def _connection_fault(polygon, points, triangles, sides, count):
 
 
 # ---------------------------------------------------------------- pairing
-def pair_triangles(points, triangles, lines=(), limit=78.0):
+def pair_triangles(points, triangles, lines=(), films=(), limit=78.0):
     """Cell number of every triangle; the two triangles of a quadrilateral get the same number.
 
     lines: planned segments (k, 2). They are meant as borders of cells, so pairs across them count less
         than half and only appear where triangles would stay single otherwise.
+    films: shapes of metals beyond a thin film. No pair at all across their outlines: half of its charge would
+        have no opposite.
     limit: largest deviation of an angle of a quadrilateral from 90 degrees.
     """
     n = len(triangles)
     first, second, sides, deviation = _possible_pairs(points, triangles)
     keep = deviation < limit
+    for film in films:
+        outline = shapely.boundary(film)
+        ends = [shapely.distance(shapely.points(place), outline) < 0.05
+                for place in (points[sides[:, 0]], points[sides[:, 1]], points[sides].mean(1))]
+        keep &= ~np.all(ends, 0)
     first, second, sides, deviation = first[keep], second[keep], sides[keep], deviation[keep]
     number = np.arange(n)
     if len(first):

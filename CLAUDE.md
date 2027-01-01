@@ -1476,6 +1476,21 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     - Against thick bars in 2-D (converged sheets): 2 sheets +8 % at gap = 2 t, +13 % at t, +38 % at t / 4; 4 sheets +2 / +2 / +6 %. The cells pull the other way: default mesh -22 % (2 sheets), -15 % (4) at t / 4; 4 sheets with edge 0.08 um -6 %.
     - Left: lines of 1 um get one cell across (-40 % at 0.24 um); edge cells there would be the next step.
     - Joints take only triangles connected to the one on their axis. 6 sheets at 0.3 um: 1.3 S between the bars -> 3e-11 S.
+114. **Chip solver, stacked thin films and the rest of the scatter at films** (2027-01-01; `Structure._films`, `groundmesh._split_at_film`, `quadmesh.pair_triangles(films=)`, `solver.SOLVE_ERROR`; tests `test_two_films_on_one_metal`, `test_film_plates_of_any_shape`,
+    `test_thin_film_with_any_mesh`, partly from pull request #16). Three causes, looked at with plates of 30 x 20 um over 24 nm, C against eps A / h (right: +1 to +5 %, side walls and fringe):
+    - Decision 101 gave a metal the outline of the *union* of those facing it. With one above and one below, the smaller outline vanished in the larger one: 0.28-0.49 instead of 0.91 pF. Now every outline by itself, and all metals of a stack of films get the lines of all.
+    - A quadrilateral could still consist of a triangle below the plate and one beside it (lines only count less in the pairing): -5.6 to -9.4 % with edge 1 um, cell 3 um, one film as well. Pairs across such an outline are now forbidden.
+    - `solve` ran at the first tolerance of the tree (3e-3) whatever its own error estimate said: C scattered from -36 to +11 % with the place of the port, estimate 0.04-1.1. It looked like mesh scatter and did not react to more integration points. `solve` now tightens the tolerance down to an
+      estimate of 2e-3 as `sweep` does to `accuracy` (`sweep` was right before). **Look at the estimate before looking at the mesh.**
+    - So cells that coincide on both plates (pull request #16) are not needed for the errors to cancel.
+    - Open: films thinner than 100 nm of a permittivity well above that around them. Plates as above in eps_r 4.1, default mesh / edge 1 um, cell 3 um / cells of 1 um: 40 nm of eps_r 7 +5 / +8 / +9 %, 9: +16 / +22 / +12 %, 12: +8 / +61 / -3545 %. More integration points and a larger `IMAGE_RANGE` change
+      nothing. Suspected: the images beyond the `IMAGES` = 4 in closed form stay in the table, and their sum is as sharp as the film is thin. The estimate of the solver does not see it.
+115. **Adaptive sweep of `Solver` stays passive** (2027-01-01; `adaptive.clip_gain`, tests `test_interpolated_s_is_passive`, `test_clip_gain`; issue #6). Open stub, 1-10 GHz: largest singular value 1.0011 at 1 GHz, in a *solved* frequency: not the fit of S but the port data smoothed over few
+    frequencies (decision 47), worst at the ends of the band; one frequency at a time 0.9993. Singular values above those of the single solutions (at least 1) are cut off. Nothing is done if these have a gain above the tolerance themselves (amplifiers, bad ports): that must stay visible.
+116. **Walls of shorts resolved by default** (2027-01-01; `add_via(wall=None)`, `trimesh.find_shorts`, `Via.resolved`; tests `test_shorts_are_found`, `test_via_in_a_narrow_line_does_not_depend_on_the_angle_of_the_board`). Decision 108 by itself for vias from copper with at most `SHORTS` = 2 vias to ground that reaches
+    further than `SHORT_LENGTH` = 5 drills from the via. Bridges of gap ports and lumped parts do not count as copper: they tie a line to the pour. Not for pads, fences, via ports.
+    - 15 random boards against extrapolated Palace, largest |dS| (linear): the two with shorted stubs 0.051 -> 0.016 (N 2925 -> 2995) and 0.064 -> 0.030 (3059 -> 3153); the other 13 have no such via and do not change.
+    - 0.15 mm via in a 0.2 mm line, |S21| at 25 GHz: 0.1005 -> 0.104 (reference 0.1034).
 
 ## Validation baseline (keep these numbers when changing things)
 

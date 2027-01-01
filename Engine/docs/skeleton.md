@@ -101,7 +101,8 @@ Three errors add up, and only the first two are controlled by the program:
 1. *Solver*: the difference to the full matrix of the same cells. The
    tolerance `tol` of the tree has little influence because the result is
    corrected with the residual of the full matrix. `solve` returns an estimate
-   per frequency, and `sweep` tightens `tol` where it exceeds `accuracy`.
+   per frequency and tightens `tol` where it exceeds 0.002, `sweep` where it
+   exceeds `accuracy`. Thin films often need that.
 2. *Interpolation* between the solved frequencies, also held below
    `accuracy`. `result.error` is the larger of both. It is an estimate, not a
    bound. In tests with narrow resonances the true error stayed at about
@@ -128,7 +129,8 @@ cells: its quadrature misses the peak of the field there.
 (0.5 um with the default mesh), the outline of each becomes a line in the mesh of
 the other one. Capacitors with films of 40 nm to 400 nm, plates of 10 um to
 60 um and any margin of the larger plate are then within 2.5 % of a 2-D
-reference on the default mesh. A port line adds a little metal beside a plate:
+reference on the default mesh. A metal may have such films above and below: all
+metals of the stack get the outlines of each other. A port line adds a little metal beside a plate:
 0.4 um^2 for a port 4 um long. At distances above `cell` / 16 the mesh takes no
 notice of the other metal: at 0.8 um C is 3 % too small for 10 x 10 um. Smaller
 cells help.
@@ -217,8 +219,6 @@ of a few micrometres.
   at a gap of 0.24 um), use a smaller `cell` there. A warning tells where a gap
   is below half the thickness. The inductance may be off at low frequencies (9 %
   for two lines 2 um wide, 3 um thick and 2 um apart at 1 GHz).
-- Capacitors with a film much thinner than their cells and a small margin of the
-  larger plate need a finer mesh, see "Accuracy".
 - Vias are quasi-static filaments, as with `Solver(vias="quasi-static")`. On a
   chip that is mostly enough: for two coupled lines of `skeleton_bench.py`,
   300 um long and 9.5 um above their ground plane, full-wave vias change S by

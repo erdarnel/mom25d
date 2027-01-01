@@ -262,11 +262,60 @@ def graded_size(fine, fine_cell, max_cell, slope=0.3):
 WALL_POINTS = 16  # corners of the two polygons along the wall of a via that passes an antipad: two per filament of the barrel (decision 67)
 
 
+SHORTS = 2  # copper with at most this many vias to ground: each of them carries its current
+SHORT_LENGTH = 5.0  # and that reaches at least this far from the via, in drills: a line, not a pad
+
+
+def find_shorts(layout):
+    """Set `Via.auto_wall` of the vias that short a line or the end of a stub to ground (decision 116): their inductance shows
+    directly in S, while that of a fence or of stitched copper is shared by many vias. Not for ports."""
+    from shapely.geometry import Point
+
+    todo = [v for v in layout.vias if v.wall is None]
+    for v in layout.vias:
+        v.auto_wall = False
+    if not todo:
+        return
+    ports = {q["via"] for q in layout.internal_ports if q["kind"] == "via"}
+    ground = {"gnd", *layout.planes}
+    every = layout.all_vias()
+    for name in {v.top for v in todo} | {v.bottom for v in todo}:
+        if name in ground or name not in layout.layer_names():
+            continue
+        here = [v for v in every if name in (v.top, v.bottom) and (ground & {v.top, v.bottom, *v.connect})]
+        if not here:
+            continue
+        for copper in _copper_pieces(layout, name, every):
+            inside = [v for v in here if copper.distance(Point(v.xy)) < 0.5 * v.drill]
+            if not 0 < len(inside) <= SHORTS:
+                continue
+            corners = np.asarray(copper.exterior.coords)
+            for v in inside:
+                if v.wall is None and not any(v is layout.vias[k] for k in ports):
+                    v.auto_wall = bool(np.hypot(*(corners - v.xy).T).max() > SHORT_LENGTH * v.drill)
+
+
+def _copper_pieces(layout, name, vias):
+    """Connected pieces of the copper on one layer, with pads and feed lines but without the bridges under lumped components and gap
+    ports."""
+    import shapely
+    from shapely.geometry import Point, Polygon, box
+
+    bridges = {q.shape for q in layout.lumped}
+    cu = [box(*r) for k, (r, n) in enumerate(zip(layout.rects, layout.rect_layers)) if n == name and ("rects", k) not in bridges]
+    cu += [g for k, (g, n) in enumerate(zip(layout.polys, layout.poly_layers)) if n == name and ("polys", k) not in bridges]
+    cu += [g for (g, _), p in zip(layout.resolved_pours(), layout.pours) if p.layer == name]
+    cu += [Point(v.xy).buffer(v.pad / 2, quad_segs=8) for v in vias if name in v.pad_layers()]
+    cu += [Polygon(p.corners()) for p in layout.ports if p.layer == name]
+    u = shapely.union_all(cu).buffer(1e-7)
+    return [p for p in getattr(u, "geoms", [u]) if not p.is_empty]
+
+
 def _passes_opening(layout, v):
     """The via runs through an antipad or a meshed opening of a plane, or is to be resolved (`wall`): it needs the rings below."""
     from shapely.geometry import Point
 
-    return v.wall or v.has_antipad or any(lo == hi and lo not in v.connect and region.contains(Point(v.xy))
+    return v.resolved or v.has_antipad or any(lo == hi and lo not in v.connect and region.contains(Point(v.xy))
                                 for lo, hi, region, *_ in getattr(layout, "apertures", []))
 
 

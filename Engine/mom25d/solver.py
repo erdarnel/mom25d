@@ -1141,7 +1141,7 @@ class Solver:
     @classmethod
     def _auto_vias(cls, mesh, st):
         """(mesh, vias) for vias="auto". Via ports, and vias that pass a plane
-        without a given antipad, stay one filament; through given antipads, and with add_via(wall=True), a barrel gets 8 (decisions 67, 107)."""
+        without a given antipad, stay one filament; through given antipads, and where the wall is resolved (Via.resolved), a barrel gets 8 (decisions 67, 107, 116)."""
         if not getattr(mesh, "n_vias", 0):
             return mesh, "quasi-static"
         if getattr(mesh, "barrel_split", 1) == 1:
@@ -1155,7 +1155,7 @@ class Solver:
                 if k in ports or any(v.antipad_at(p) is None for p in passed):
                     ns.append(1)
                 else:
-                    ns.append(cls.OPENING_FILAMENTS if passed or k in holes or v.wall else cls.AUTO_FILAMENTS)
+                    ns.append(cls.OPENING_FILAMENTS if passed or k in holes or v.resolved else cls.AUTO_FILAMENTS)
             if any(q > 1 for q in ns):
                 mesh.split_barrels(ns)
                 mesh.auto_split = True
@@ -1912,7 +1912,7 @@ class Solver:
         import pickle
         from dataclasses import fields, replace
 
-        from .adaptive import adaptive
+        from .adaptive import adaptive, clip_gain
         from .portfit import smooth_lines
 
         f, inverse = np.unique(freqs, return_inverse=True)
@@ -1989,7 +1989,8 @@ class Solver:
         waves = np.full(Y.shape[:1] + r.waves.shape[1:], np.nan + 0j)
         waves[order] = r.waves
         cur = [done[i].currents[0] if i in done else None for i in range(len(f))] if keep_currents else None
-        out = dict(S=Y.reshape(waves.shape), z0=ratio * np.abs(zl), gamma=gam, z0_line=zl, waves=waves,
+        gain = max((np.linalg.svd(done[i].S, compute_uv=False).max(initial=0.0) for i in order), default=np.inf)
+        out = dict(S=clip_gain(Y.reshape(waves.shape), gain, tol), z0=ratio * np.abs(zl), gamma=gam, z0_line=zl, waves=waves,
                    fit_residual=spread(r.fit_residual), solved=solved)
         return self._check_ports(replace(r, freqs=freqs, currents=cur and [cur[i] for i in inverse], samples=None, error=err,
                                          **{q: v[inverse] for q, v in out.items()}))

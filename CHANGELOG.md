@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Fixed, results change: `mom25d.skeleton`, stacked thin films** (decision 114). A metal with one film above and one below it got the outline of only the larger neighbour: capacitance 0.28 to 0.49 instead of 0.91 pF (30 x 20 um, 24 nm). Now +1 to +5 % of eps A / h in all tried cases; side walls and fringing field belong to that.
+- **Fixed: `mom25d.skeleton`, scatter of thin-film capacitances** (decision 114). `solve` did not act on its own error estimate; at films the result could be off by up to 36 % with an estimate of 0.04 or more. It now tightens its tolerance as `sweep` always did. On meshes with wide edge cells (1 um) single films came out
+  up to 9 % low, in `sweep` as well.
+- **Fixed: `sweep(adaptive=...)` of a passive structure could return a gain** of about 0.1 % at the ends of the band (issue #6, decision 115).
+- **More exact, results change: vias that short a line or the end of a stub** (decision 116) get `wall=True` by default, 60 to 140 more unknowns each. Two boards with shorted stubs against Palace, largest |dS| (linear): 0.051 -> 0.016 and 0.064 -> 0.030. `wall=False` gives the former model.
+- Tests: comparisons of farad and henry no longer pass by an absolute tolerance (issue #12). That, and the tests of thin films with any mesh, plates of any shape and two films on one metal, come from pull request #16 by volkermuehlhaus-claude.
+
 ## 0.3.1 — 2027-01-01
 
 Corrections to 0.3.0. **Solve again** models of these kinds; 0.3.0 gives wrong S for them, in most cases without a warning:

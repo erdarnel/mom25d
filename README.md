@@ -209,8 +209,9 @@ lay.add_via(2*mm, 0, 0.3*mm, top="top", bottom="gnd", connect=("L2",))  # ground
   of the line's open end to S (0.17 nH and 13 fF for the line above); at the end of a straight line `deembed=True` takes both off with
   two auxiliary lines cut from the layout (`slotcal.py`), S refers to the end of the line, and `z0_line` / `eeff` of the sweep result hold the line's own values. Against the same line in
   meshed copper with feed ports: largest |dS| (linear) at 10 / 20 GHz 0.23 / 0.55 without, 0.001 / 0.014 with it.
-- **Vias whose inductance counts** (the short at the end of a stub): `add_via(..., wall=True)` resolves the copper along the
-  barrel's wall on triangle meshes; inductance within about 1 %, else 1-8 %, for 60 to 140 more unknowns per via.
+- **Vias whose inductance counts**: `add_via(..., wall=True)` resolves the copper along the barrel's wall on triangle meshes;
+  inductance within about 1 %, else 1-8 %, for 60 to 140 more unknowns per via. Vias that short a line or the end of a stub
+  get it by default (`wall=False` switches it off).
 - **Antipads (experimental):** `add_via(..., antipad=0.7*mm)` models the
   clearance hole where a via passes a plane (`antipad.py`). The via is
   split at the plane; the hole is closed and carries an axisymmetric

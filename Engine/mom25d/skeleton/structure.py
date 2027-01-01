@@ -689,15 +689,26 @@ class Structure:
         return mesh
 
     def _films(self, metals, shapes, cell):
-        """{metal: the metals that face it across a film much thinner than the cells}, as one shape."""
-        films = {}
+        """{metal: shapes of the metals that face it across a film much thinner than the cells}. Those beyond the next
+        film count too: with a metal between two films, all three get the same lines. Without the shapes that cover the
+        metal: their outline does not divide it."""
+        facing = {metal.name: set() for metal in metals}
         for metal in metals:
             for other in metals:
                 gap = max(metal.z - other.z - other.t, other.z - metal.z - metal.t)
                 if SAME_HEIGHT < gap < FILM * cell:
                     common = shapes[metal.name].intersection(shapes[other.name])
                     if not common.buffer(-2 * gap / UM).is_empty:
-                        films[metal.name] = films.get(metal.name, Polygon()).union(shapes[other.name])
+                        facing[metal.name].add(other.name)
+        films = {}
+        for name, near in facing.items():
+            group, new = {name}, near
+            while new:
+                group |= new
+                new = set().union(*(facing[other] for other in new)) - group
+            films[name] = [shapes[other.name] for other in metals if other.name in group - {name}
+                           and shapes[other.name].intersects(shapes[name])
+                           and not shapes[other.name].buffer(0.05).covers(shapes[name])]
         return films
 
     def _widening(self, metal, metals, shapes, xy, tri, edge):

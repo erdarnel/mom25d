@@ -53,7 +53,7 @@ def film_plan(polygon, vias, options):
     small. So that outline divides the conductor, as that of the signals divides a ground plane, but exactly,
     and all edges of the conductor keep their narrow cells. Returns the same as `ground_plan`.
     """
-    return _plan(polygon, vias, options, options.film, options.edge, _split_at_film(polygon, options.film), True)
+    return _plan(polygon, vias, options, options.film, options.edge, _split_at_film(polygon, options.film, options.films), True)
 
 
 def _plan(polygon, vias, options, signal, first_line, pieces, film=False):
@@ -108,14 +108,26 @@ def _split_plane(polygon, options):
     return below, beside if below or beside else [polygon]
 
 
-def _split_at_film(polygon, film):
+def _split_at_film(polygon, film, metals=()):
     """Divide a conductor at the outline of the metal that faces it. An outline that runs closer than 0.1 um to an
-    edge of the conductor is taken as that edge."""
+    edge of the conductor is taken as that edge.
+
+    metals: if several metals face it, `film` is their union; the part below is divided at the outline of each."""
     film = shapely.snap(film, polygon, 0.05).buffer(0)
     beside = _without_slivers(polygon.difference(film), 0.05, polygon)
     below = _large_parts(shapely.difference(polygon, beside, grid_size=1e-3), 0.02)
     beside = shapely.difference(polygon, below, grid_size=1e-3) if not below.is_empty else polygon
-    return parts(below), [part for part in parts(beside) if part.area > 1e-3]
+    below = parts(below)
+    for metal in metals if len(metals) > 1 else ():
+        metal = shapely.snap(metal, polygon, 0.05).buffer(0)
+        divided = []
+        for piece in below:
+            rest = _without_slivers(piece.difference(metal), 0.05, piece)
+            inside = _large_parts(shapely.difference(piece, rest, grid_size=1e-3), 0.02)
+            rest = shapely.difference(piece, inside, grid_size=1e-3) if not inside.is_empty else piece
+            divided += parts(inside) + [part for part in parts(rest) if part.area > 1e-3]
+        below = divided
+    return below, [part for part in parts(beside) if part.area > 1e-3]
 
 
 def _large_parts(geometry, area=1e-6):

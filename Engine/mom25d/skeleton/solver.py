@@ -40,6 +40,7 @@ from .tables import TableMaker
 
 LATERAL_RESISTANCE = 10.0  # ohm in series with every source of a lateral port, taken out again afterwards
 TIGHTEST = 1e-5  # smallest tolerance of the tree
+SOLVE_ERROR = 2e-3  # estimated error of S from which on `solve` tightens the tolerance as well (films a few 10 nm thick need it)
 TYPICAL_CELL = 5e-6  # [m] the compiled kernels are made for cells of about this size
 ROUNDING = 1e-6  # error of S from the single-precision matrix entries, which the residual does not show
 SMALL_PIVOT = 1e-5  # smaller pivots mean that single precision may have lost too many digits
@@ -317,13 +318,18 @@ class SkeletonSolver:
                   f"tolerance {self.tol:.1e}, largest block {self._tree.largest[0]}", flush=True)
 
     def solve(self, freqs):
-        """(S, error): S-parameters (F, P, P) and the estimated error of the solver at each of the frequencies [Hz]."""
+        """(S, error): S-parameters (F, P, P) and the estimated error of the solver at each of the frequencies [Hz].
+        The tolerance is tightened only where that error is above `SOLVE_ERROR`; `sweep` goes on to the wanted accuracy."""
         freqs = _checked(freqs)
         with self._lock:
             if self._limits is None or freqs.min() < self._limits[0] or freqs.max() > self._limits[1]:
                 self.plan(freqs.min(), freqs.max())
-            S, error = self._solve(freqs)
+            solved = dict(zip(freqs, zip(*self._solve(freqs))))
+            self._refine(solved, SOLVE_ERROR)
             self._tree.release()
+        S, error = (np.array(x) for x in zip(*(solved[f] for f in freqs)))
+        if error.max() > SOLVE_ERROR:
+            warnings.warn(f"estimated error of the solver {error.max():.1e} at the tightest tolerance")
         return S, np.maximum(error, ROUNDING)
 
     def _solve(self, freqs):

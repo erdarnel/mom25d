@@ -66,6 +66,22 @@ def first_points(freqs, n):
     return np.unique(np.abs(freqs[None] - t[:, None]).argmin(1))
 
 
+def clip_gain(S, gain, tol):
+    """Singular values of S (n, P, P) above those of passive data cut off, in place.
+
+    gain : largest singular value of the solutions themselves, one frequency at a time. If it shows no gain, one in S
+    comes from the fits over frequency, of the ports' line data (up to 1e-3 at the ends of the band) or of S (up to
+    tol). S has to be referenced to real impedances; then it is passive for all others too. With a gain of more than
+    tol in the solutions, e.g. of an amplifier in the model, nothing is done."""
+    if not S.shape[1] or gain > 1 + tol or not np.isfinite(S).all():
+        return S
+    limit = max(1 - 1e-9, gain)
+    U, s, V = np.linalg.svd(S)
+    clip = s[:, 0] > limit
+    S[clip] = (U[clip] * np.minimum(s[clip], limit)[:, None]) @ V[clip]
+    return S
+
+
 def adaptive(freqs, solve, start=7, tol=1e-3, fit_tol=3e-5, max_points=None, report=None, confirm=2):
     """Values at freqs (n, sorted) from a few solved frequencies.
 
