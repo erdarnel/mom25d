@@ -49,8 +49,11 @@ class ChipMesh(Mesh):
         near = near[self.tri_layer[near] == level]
         distance = np.linalg.norm(self.centroid[near] - via.xy, axis=1)
         tris = near[distance < via.drill / 2]
+        axis = near[self._contain(near, via.xy)]
         if not tris.size:
-            tris = near[self._contain(near, via.xy)]
+            tris = axis
+        elif axis.size:
+            tris = self._connected(tris, axis)
         if not tris.size:
             return tris, np.zeros(0)
         best = None
@@ -65,6 +68,19 @@ class ChipMesh(Mesh):
         tris, share, _ = best
         keep = share > 1e-6
         return tris[keep], share[keep] / share[keep].sum()
+
+    def _connected(self, tris, start):
+        """Those of the triangles that are joined to the triangles `start`: a barrel next to a narrow gap must not take
+        in the neighbouring conductor."""
+        reached = np.intersect1d(start, tris)
+        if not reached.size:
+            reached = start
+        while True:
+            beside = self._neighbours()[reached]
+            more = np.union1d(reached, np.intersect1d(beside[beside >= 0], tris))
+            if more.size == reached.size:
+                return more
+            reached = more
 
     def _contain(self, tris, point):
         """True for those of the triangles that contain the point."""

@@ -225,15 +225,52 @@ def _setback(gap, spacing):
     return (near + (SETBACK - near) * far) * spacing
 
 
-def _outward(nodes, tris):
-    """Shift of every node for an outline that moves outwards by 1: along the mitre at the outline, zero inside."""
+def _facing_setback(gap, spacing):
+    """Widening of each of two stacks of sheets whose side walls face each other at the distance `gap`.
+
+    Conformal map of endless stacks with this spacing: C = gap / spacing walls, and the sheets never touch. Far apart
+    it is SETBACK * spacing. Against thick bars in 2-D, C of 4 sheets is 2 to 12 % too large, that of 2 sheets up to 40 %.
+    """
+    nome = np.exp(-np.pi * spacing / np.maximum(gap, 1e-9 * spacing))
+    n = np.arange(20)[:, None]
+    modulus = (2 * nome**0.25 * (nome ** (n * (n + 1))).sum(0) / (1 + 2 * (nome ** ((n + 1) ** 2)).sum(0))) ** 2
+    remaining = 2 / np.pi * np.arctanh(np.minimum(modulus, 1 - 1e-12)) * spacing
+    return np.where(gap < 4 * spacing, (np.minimum(gap, 4 * spacing) - remaining) / 2, SETBACK * spacing)
+
+
+def _outline(nodes, tris):
+    """(n, 2) sides of one triangle only, the metal on their left."""
     v = nodes[tris]
     ccw = _cross(v[:, 1] - v[:, 0], v[:, 2] - v[:, 0]) > 0
     tris = np.where(ccw[:, None], tris, tris[:, [0, 2, 1]])
     edges = np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]])
     key = edges.min(1) * len(nodes) + edges.max(1)
     _, first, count = np.unique(key, return_index=True, return_counts=True)
-    outline = edges[first[count == 1]]  # edges of one triangle only, the metal is on their left
+    return edges[first[count == 1]]
+
+
+def _gap_beside(nodes, tris, reach):
+    """Distance in um from every node of the outline to the side wall that faces it, inf beyond `reach`."""
+    outline = _outline(nodes, tris)
+    a, b = nodes[outline[:, 0]], nodes[outline[:, 1]]
+    along = b - a
+    length = np.hypot(*along.T)[:, None]
+    normal = np.c_[along[:, 1], -along[:, 0]] / length
+    inset = along * np.minimum(0.02, 1e-3 / length)  # a wall at right angles to this one does not face it
+    near, far = 1e-3 * normal, reach * normal
+    strips = shapely.polygons(np.stack([a + inset + near, b - inset + near, b - inset + far, a + inset + far], 1))
+    walls = shapely.linestrings(np.stack([a, b], 1))
+    strip, wall = shapely.STRtree(walls).query(strips, predicate="intersects")
+    gap = np.full(len(outline), np.inf)
+    np.minimum.at(gap, strip, shapely.distance(shapely.intersection(walls[wall], strips[strip]), walls[strip]))
+    result = np.full(len(nodes), np.inf)
+    np.minimum.at(result, outline.ravel(), np.repeat(gap, 2))
+    return result
+
+
+def _outward(nodes, tris):
+    """Shift of every node for an outline that moves outwards by 1: along the mitre at the outline, zero inside."""
+    outline = _outline(nodes, tris)
     along = nodes[outline[:, 1]] - nodes[outline[:, 0]]
     normal = np.c_[along[:, 1], -along[:, 0]] / np.hypot(*along.T)[:, None]
     leaving, arriving = np.zeros_like(nodes), np.zeros_like(nodes)
@@ -619,7 +656,8 @@ class Structure:
                               "mesher puts few points into metal that is hundreds of micrometres wide. If it carries "
                               "the return current of other metals, mesh it with ground=True", stacklevel=2)
             shift = _outward(xy, tri)
-            for name, widening, t in zip(metal.levels, self._widening(metal, metals, shapes, xy), metal.thicknesses):
+            widenings = self._widening(metal, metals, shapes, xy, tri, edge / UM)
+            for name, widening, t in zip(metal.levels, widenings, metal.thicknesses):
                 wide = xy * UM + widening[:, None] * shift
                 thickness.append(t * _area(xy * UM, tri) / _area(wide, tri))
                 cells.append(number + (cells[-1].max() + 1 if cells else 0))
@@ -662,12 +700,20 @@ class Structure:
                         films[metal.name] = films.get(metal.name, Polygon()).union(shapes[other.name])
         return films
 
-    def _widening(self, metal, metals, shapes, xy):
-        """(sheets, nodes) distance by which the outline moves outwards at each node (`Metal.widening`), less on the
-        lowest and highest sheet where another metal is close."""
+    def _widening(self, metal, metals, shapes, xy, tri, edge):
+        """(sheets, nodes) distance by which the outline moves outwards at each node (`Metal.widening`), less where
+        another side wall of the same metal faces it, and on the lowest and highest sheet where another metal is
+        close."""
         wide = np.repeat(metal.widening[:, None], len(xy), 1)
         if metal.sheets == 1:
             return wide
+        beside = _gap_beside(xy, tri, 4 * metal.widening.max() / SETBACK / UM) * UM
+        wide = np.minimum(wide, [_facing_setback(beside, widening / SETBACK) for widening in metal.widening])
+        if beside.min() < metal.t / 2 and (metal.sheets < 4 or edge * UM > beside.min() / 3):
+            warnings.warn(f"metal {metal.name!r}: conductors {beside.min() / UM:.2g} um apart, less than half the "
+                          "thickness. The capacitance between them comes out 15 to 40 % too small on coarse meshes, use "
+                          "sheets=4, `edge` below a third of the gap and several cells across the conductors",
+                          stacklevel=3)
         places = shapely.points(xy)
         for sheet, beside, sign in ((0, 1, -1), (-1, -2, 1)):
             spacing = abs(metal.heights[sheet] - metal.heights[beside])

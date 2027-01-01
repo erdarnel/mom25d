@@ -211,7 +211,11 @@ of a few micrometres.
   temperature. Metals with a slope or a conformal passivation are not modelled.
 - Sheets are fitted to conductors with a rectangular cross-section. For a pair
   of lines at a gap smaller than the metal thickness, the capacitance may be
-  off by several per cent, and so may the inductance at low frequencies (9 %
+  off. Two bars of 2 um x 2 um, 0.5 um apart, against a 2-D solver: -22 % with
+  2 sheets on the default mesh, -9 % with `sheets=4, edge=0.15*um`, -6 % with
+  `edge=0.08*um`. Lines of 1 um get one cell across on the default mesh (-40 %
+  at a gap of 0.24 um), use a smaller `cell` there. A warning tells where a gap
+  is below half the thickness. The inductance may be off at low frequencies (9 %
   for two lines 2 um wide, 3 um thick and 2 um apart at 1 GHz).
 - Capacitors with a film much thinner than their cells and a small margin of the
   larger plate need a finer mesh, see "Accuracy".

@@ -525,6 +525,52 @@ def test_joints_of_the_sheets():
     assert inductance(5 * um) == pytest.approx(inductance(1000 * um), rel=5e-3)
 
 
+def two_bars(length, width, t, gap, sheets, **sizes):
+    """Admittance matrix at 1 GHz of two bars beside each other, one port at the same end of each."""
+    chip = Structure([Slab(40 * um, 4.0)], bottom="gnd")
+    chip.add_metal("M", 5 * um, t * um, 5.8e7, sheets=sheets)
+    for name, x in (("P1", 0), ("P2", width + gap)):
+        chip.add_polygon("M", box(x, 0, x + width, length))
+        chip.add_port(name, "M", "gnd", line=((x * um, 0), ((x + width) * um, 0)))
+    S = chip.solver(mesh=chip.mesh(**sizes)).solve([1 * GHz])[0][0]
+    return np.linalg.solve(np.eye(2) + S, np.eye(2) - S) / 50
+
+
+@pytest.mark.filterwarnings("ignore:metal 'M'. conductors")
+@pytest.mark.parametrize("sheets", [2, 4, 6])
+def test_barrels_do_not_join_neighbours(sheets):
+    """The barrels between the sheets of a metal (1 um) reach over a gap of 0.3 um to the next conductor (issue #13:
+    1.3 S between the bars with 6 sheets)."""
+    assert abs(two_bars(12, 2, 2, 0.3, sheets)[0, 1].real) < 1e-8
+
+
+@pytest.mark.parametrize("sheets, low, high", [(2, 0.8, 1.05), (4, 0.85, 1.05)])
+def test_capacitance_over_a_narrow_gap(sheets, low, high):
+    """Two bars 2 um x 2 um, 0.5 um apart: 208 pF/m between them in 2-D (issue #14). The widened sheets of the two must
+    not overlap."""
+    sizes = dict(edge=0.15 * um)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        C = [-two_bars(length, 2, 2, 0.5, sheets, **sizes)[0, 1].imag / (2 * np.pi * GHz) for length in (10, 20)]
+    assert any("0.5 um apart" in str(w.message) for w in caught) == (sheets < 4)
+    assert low * 208e-12 < (C[1] - C[0]) / (10 * um) < high * 208e-12
+
+
+def test_facing_side_walls():
+    """Widening of sheets next to another side wall: SETBACK far away, and never half the gap."""
+    from mom25d.skeleton.structure import SETBACK, _facing_setback, _gap_beside, _outward
+    gap = np.array([1e-3, 0.1, 0.5, 1.0, 3.0, 5.0, np.inf])
+    wide = _facing_setback(gap, 1.0)
+    assert np.all(np.diff(wide) >= -1e-12) and np.all(wide <= gap / 2)
+    assert wide[3:] == pytest.approx(SETBACK, rel=0.01)
+    # a U: its arms face each other, its outside faces nothing
+    xy = np.array([[0, 0], [3, 0], [3, 4], [2, 4], [2, 1], [1, 1], [1, 4], [0, 4]], float)
+    tri = np.array([[0, 5, 7], [5, 6, 7], [0, 1, 5], [1, 4, 5], [1, 2, 4], [2, 3, 4]])
+    beside = _gap_beside(xy, tri, 2.0)
+    assert np.isinf(beside[[0, 1]]).all() and beside[3:7] == pytest.approx(1.0, abs=0.02)
+    assert _outward(xy, tri)[0] == pytest.approx([-1, -1])
+
+
 def test_port_across_a_gap():
     """Resistance and inductance of a loop at low frequency against the direct-current resistance and the formula for
     a square loop of rectangular wire (Grover)."""

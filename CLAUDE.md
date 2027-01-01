@@ -1470,6 +1470,12 @@ Units are SI (metres, Hz); `mm`, `GHz` helpers exported. Time convention e^{jωt
     edge and cancels the one at the edge of the sheet, so nothing is needed on triangles.
     - 8 mm line, 35 um thick, over a 3 x 1 mm slot, |S11| (linear) at 0.3 / 0.6 / 1 / 2 / 5 / 15 / 25 GHz: 0.008 / 0.538 / 0.042 / 0.082 / 0.185 / 0.362 / 0.242, now 0.012 / 0.023 / 0.038 / 0.074 / 0.184 / 0.363 / 0.244 (thin copper 0.012 / 0.023 / 0.038 / 0.076 / 0.185 / 0.362 / 0.235). Largest singular value 1.107 -> 1.000.
     - `planeloss._via_field` keeps the static field: it is for the loss of vias only.
+113. **Chip solver, conductors of one metal close beside each other** (2027-01-01; `structure._facing_setback`, `_gap_beside`, `ChipMesh._connected`; tests `test_barrels_do_not_join_neighbours`, `test_capacitance_over_a_narrow_gap`, `test_facing_side_walls`; issues #13, #14).
+    - Every sheet was widened by SETBACK x spacing (0.44 um for 2 um metal with 2 sheets), also towards a conductor nearer than twice that: the sheets overlapped and C12 of 2 x 2 um bars at 0.5 um was 406 pF/m instead of 208. Decision 101 moved the lowest sheet by 0.08 um and made it 272 359 pF/m (never released).
+      Now each outline node looks for the side wall that faces it, and the widening follows the conformal map of two endless stacks that face each other: K(k) / K(k') = spacing / gap, k' = tanh(pi remaining / (2 spacing)). It tends to SETBACK far away and never reaches half the gap; no fit.
+    - Against thick bars in 2-D (converged sheets): 2 sheets +8 % at gap = 2 t, +13 % at t, +38 % at t / 4; 4 sheets +2 / +2 / +6 %. The cells pull the other way: default mesh -22 % (2 sheets), -15 % (4) at t / 4; 4 sheets with edge 0.08 um -6 %.
+    - Left: lines of 1 um get one cell across (-40 % at 0.24 um); edge cells there would be the next step.
+    - Joints take only triangles connected to the one on their axis. 6 sheets at 0.3 um: 1.3 S between the bars -> 3e-11 S.
 
 ## Validation baseline (keep these numbers when changing things)
 
