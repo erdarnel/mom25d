@@ -108,7 +108,7 @@ def shunt(er, vias, split, drill=2 * 0.59017 * 0.26587 * mm):
     lay.add_rect(-3 * mm, -W / 2, 3 * mm, W / 2)
     lay.add_port("P1", (-3 * mm, 0), "-x", W, 12 * mm)
     lay.add_port("P2", (3 * mm, 0), "+x", W, 12 * mm)
-    lay.add_via(0, 0, drill=drill, pad=W)
+    lay.add_via(0, 0, drill=drill, pad=W, wall=False)  # the barrel is split by hand below: no ring of the wall for 8 filaments (decision 116)
     m = lay.mesh(0.25 * mm, 0.05 * mm, kind="tri", size=lambda p: np.maximum(0.05 * mm, 0.35 * (np.hypot(*p.T) - 0.2 * mm)))
     if split:
         m.split_barrels(split)

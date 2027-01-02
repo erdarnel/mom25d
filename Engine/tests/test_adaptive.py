@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from mom25d import GHz, Layout, Solver, Substrate, mm
-from mom25d.adaptive import RationalFit, adaptive
+from mom25d.adaptive import RationalFit, adaptive, clip_gain
 
 SUB, W = Substrate(3.66, 0.254 * mm, 0.0005, 5.8e7), 0.55 * mm
 
@@ -93,3 +93,29 @@ def test_checkpoint_without_port_data(resonator, tmp_path):
     s = Solver(resonator, SUB, verbose=False, method="dense")
     s.solve_currents = None
     assert np.array_equal(s.sweep(f, interp=None, checkpoint=ck).S, r.S)
+
+
+def test_interpolated_s_is_passive():
+    """Open stub on a line, almost without loss: the fits over frequency must not show as a gain (issue #6: 1.0011 at 1 GHz)."""
+    w = 1.137 * mm
+    lay = Layout()
+    lay.add_rect(-w / 2 - 2 * mm, -w / 2, w / 2 + 2 * mm, w / 2)
+    lay.add_rect(-w / 2, w / 2, w / 2, w / 2 + 6.65 * mm)
+    lay.add_port("P1", (-w / 2 - 2 * mm, 0), "-x", w, 15 * mm)
+    lay.add_port("P2", (w / 2 + 2 * mm, 0), "+x", w, 15 * mm)
+    solver = Solver(lay.mesh(0.4 * mm, edge_cell=0.1 * mm), Substrate(eps_r=3.55, h=0.508 * mm, tand=0.0027, sigma=5.8e7), verbose=False)
+    f = np.linspace(1, 10, 91) * GHz
+    r = solver.sweep(f, adaptive=True)
+    assert r.solved.sum() < 40
+    assert np.linalg.svd(r.renormalize(50), compute_uv=False).max() <= 1
+    assert abs(r.S - solver.sweep(f).S).max() < 0.01  # the smoothed port data (decision 47), 0.005
+
+
+def test_clip_gain():
+    """A gain that the solutions do not have is cut off; if they have one themselves, e.g. of an amplifier, S stays as it is."""
+    q = np.linalg.qr(np.random.default_rng(1).standard_normal((2, 2)))[0]
+    S = np.array([q @ np.diag([g, 0.5]) for g in (0.99, 1.002, 0.9)]) + 0j
+    clipped = clip_gain(S.copy(), 0.995, 1e-3)
+    assert np.linalg.svd(clipped, compute_uv=False)[:, 0] == pytest.approx([0.99, 1, 0.9], abs=1e-8)
+    assert np.array_equal(clipped[[0, 2]], S[[0, 2]])
+    assert np.array_equal(clip_gain(S.copy(), 1.01, 1e-3), S)

@@ -68,6 +68,7 @@ SAME_HEIGHT = 2e-9  # [m] layer boundaries closer than this are one
 SMALLEST_GAP = 0.1  # smaller gaps within one metal are closed
 PORT_PITCH = 1.8  # distance of the barrels of a port
 PORT_DRILL = 2.0  # their largest diameter
+PORT_SHRINK = 1.0, 0.7, 0.5, 0.35  # their diameter as a fraction, tried in turn while the added metal joins two conductors
 PORT_MARGIN = 0.15  # metal that is added at a port line beyond the barrels
 PORT_ROOM = 4.0  # with a conductor in front of the port line nearer than this times the extension, no metal is added
 FIELD_GAP = 1.6  # vias closer than this belong to one field
@@ -158,6 +159,10 @@ class _ViaLayer(NamedTuple):
     polygons: list
 
 
+class _Join(ValueError):
+    """The metal added at a port line would join two conductors."""
+
+
 class _Port(NamedTuple):
     name: str
     plus: str
@@ -165,6 +170,7 @@ class _Port(NamedTuple):
     line: np.ndarray  # (2, 2) um, on the plus metal
     minus_line: np.ndarray  # None, or the line on the minus metal
     z_ref: float
+    pitch: float = None  # um, distance of the barrels along the line; None: PORT_PITCH
 
 
 class _Barrel(NamedTuple):
@@ -364,12 +370,14 @@ class Structure:
         target = self.metals[layer] if layer in self.metals else self.via_layers[layer]
         target.polygons.extend(_polygons(shape))
 
-    def add_port(self, name, plus, minus, line, minus_line=None, z_ref=50.0):
+    def add_port(self, name, plus, minus, line, minus_line=None, z_ref=50.0, pitch=None):
         """A port between the metals `plus` and `minus`, along the line ((x0, y0), (x1, y1)).
 
         Usually the line is the end of a conductor and the two metals lie above each other there. With `minus_line` the
         port is between two places instead: `line` on `plus` and `minus_line` on `minus`, which must be the same metal
-        (the two ends of a coil). z_ref : reference impedance [ohm].
+        (the two ends of a coil). z_ref : reference impedance [ohm]. pitch : distance of the barrels along the line [m]
+        (default 1.8 um). Without it, barrels that would make the added metal join two conductors are made smaller until
+        they fit (down to 0.35 of their size); with it the diameter is fixed by the pitch and nothing is retried.
         """
         if any(name == port.name for port in self.ports):
             raise ValueError(f"port name {name!r} already used")
@@ -380,11 +388,14 @@ class Structure:
         if plus == minus == "gnd":
             raise ValueError(f"port {name!r} needs a metal")
         _require(f"port {name!r}", z_ref=z_ref)
+        if pitch is not None:
+            _require(f"port {name!r}", pitch=pitch)
         line = np.array(line, float) / UM
         minus_line = None if minus_line is None else np.array(minus_line, float) / UM
         for ends in (line,) if minus_line is None else (line, minus_line):
             _require(f"port {name!r}", length=np.hypot(*(ends[1] - ends[0])))
-        self.ports.append(_Port(name, plus, minus, line, minus_line, float(z_ref)))
+        self.ports.append(_Port(name, plus, minus, line, minus_line, float(z_ref),
+                                None if pitch is None else pitch / UM))
 
     def _check_metal(self, name):
         if name not in self.metals and not (name == "gnd" and self.bottom == "gnd"):
@@ -442,15 +453,31 @@ class Structure:
         return [metal for metal in shapes if self._height(lower) < self._height(metal) < self._height(upper)]
 
     @staticmethod
-    def _port_row(port, clean, shapes, metals, line, n=None):
+    def _port_row(port, clean, shapes, metals, line, n=None, pitch=None):
         """Places of the barrels along a port line and their diameter.
 
         Barrels centred on the line need metal all around, so the metals are extended there (in `shapes`). Not so if
         another conductor, or another part of the same one, lies close in front of the line: the added metal would
-        narrow or close the gap. Then the barrels move inwards. clean : the metals as they were drawn."""
+        narrow or close the gap. Then the barrels move inwards. clean : the metals as they were drawn. pitch: as drawn
+        (`add_port`); without it the barrels shrink (`PORT_SHRINK`) until the metal added at the line no longer joins
+        two conductors."""
+        last = None
+        for shrink in ((1.0,) if pitch else PORT_SHRINK):
+            trial = dict(shapes)
+            try:
+                result = Structure._port_row_once(port, clean, trial, metals, line, n, pitch, shrink)
+            except _Join as error:
+                last = error
+                continue
+            shapes.update(trial)
+            return result
+        raise ValueError(str(last))
+
+    @staticmethod
+    def _port_row_once(port, clean, shapes, metals, line, n, pitch, shrink):
         width = np.hypot(*(line[1] - line[0]))
-        n = n or max(1, round(width / PORT_PITCH))
-        drill = min(PORT_DRILL, 0.6 * width / n)
+        n = n or max(1, round(width / (pitch or PORT_PITCH)))
+        drill = shrink * min(PORT_DRILL, 0.6 * width / n)
         reach = drill / 2 + PORT_MARGIN
         along = (line[1] - line[0]) / width
         across = np.array([-along[1], along[0]])
@@ -479,7 +506,7 @@ class Structure:
         for metal in metals:
             joined = shapes[metal].union(bar)
             if len(_polygons(joined)) < len(_polygons(shapes[metal])) or _n_holes(joined) > _n_holes(shapes[metal]):
-                raise ValueError(f"port {port!r}: the metal added at the line would join two conductors of {metal!r}")
+                raise _Join(f"port {port!r}: the metal added at the line would join two conductors of {metal!r}")
             shapes[metal] = joined
         return [line[0] + along * width * (k + 0.5) / n for k in range(n)], drill
 
@@ -491,7 +518,7 @@ class Structure:
         for port in self.ports:
             if port.minus_line is None:
                 lower, upper = sorted((port.plus, port.minus), key=self._height)
-                places, drill = self._port_row(port.name, clean, shapes, (lower, upper), port.line)
+                places, drill = self._port_row(port.name, clean, shapes, (lower, upper), port.line, pitch=port.pitch)
                 row = [_Barrel(*xy, drill, upper, lower, gap=True) for xy in places]
                 rows.append([self._add_barrel(barrels, barrel, shapes) for barrel in row])
                 if lower != "gnd" and self.metals[lower].sheets > 1:
@@ -501,7 +528,7 @@ class Structure:
                 sides = []
                 for line in (port.line, port.minus_line):
                     n = len(sides[0]) if sides else None
-                    places, drill = self._port_row(port.name, clean, shapes, (port.plus,), line, n)
+                    places, drill = self._port_row(port.name, clean, shapes, (port.plus,), line, n, port.pitch)
                     row = [_Barrel(*xy, drill, port.plus, port.plus) for xy in places]
                     sides.append([self._add_barrel(barrels, barrel, shapes) for barrel in row])
                 rows.append(sides)
@@ -689,15 +716,26 @@ class Structure:
         return mesh
 
     def _films(self, metals, shapes, cell):
-        """{metal: the metals that face it across a film much thinner than the cells}, as one shape."""
-        films = {}
+        """{metal: shapes of the metals that face it across a film much thinner than the cells}. Those beyond the next
+        film count too: with a metal between two films, all three get the same lines. Without the shapes that cover the
+        metal: their outline does not divide it."""
+        facing = {metal.name: set() for metal in metals}
         for metal in metals:
             for other in metals:
                 gap = max(metal.z - other.z - other.t, other.z - metal.z - metal.t)
                 if SAME_HEIGHT < gap < FILM * cell:
                     common = shapes[metal.name].intersection(shapes[other.name])
                     if not common.buffer(-2 * gap / UM).is_empty:
-                        films[metal.name] = films.get(metal.name, Polygon()).union(shapes[other.name])
+                        facing[metal.name].add(other.name)
+        films = {}
+        for name, near in facing.items():
+            group, new = {name}, near
+            while new:
+                group |= new
+                new = set().union(*(facing[other] for other in new)) - group
+            films[name] = [shapes[other.name] for other in metals if other.name in group - {name}
+                           and shapes[other.name].intersects(shapes[name])
+                           and not shapes[other.name].buffer(0.05).covers(shapes[name])]
         return films
 
     def _widening(self, metal, metals, shapes, xy, tri, edge):

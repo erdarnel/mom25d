@@ -195,7 +195,8 @@ def test_small_pad_does_not_depend_on_the_angle_of_the_board(hole):
 
 def test_via_in_a_narrow_line_does_not_depend_on_the_angle_of_the_board():
     """0.15 mm via in a 0.2 mm line, edge cells of 0.05 mm: the triangles in the hole lay as they fell, and the inductance of the
-    via was 20 % low or 10 % high (|S21| 0.081 to 0.115 at 25 GHz). With the wall resolved, 8 filaments and cells of 0.01 mm: 0.1034; here 3 % less."""
+    via was 20 % low or 10 % high (|S21| 0.081 to 0.115 at 25 GHz). With the wall resolved, 8 filaments and cells of 0.01 mm: 0.1034. The via is a
+    short, so its wall is resolved here as well (decision 116); with wall=False 3 % less."""
     from mom25d import GHz
 
     st = Stackup([Dielectric(0.2 * mm, 3.7)], {"L1": 1}, "air")
@@ -207,7 +208,7 @@ def test_via_in_a_narrow_line_does_not_depend_on_the_angle_of_the_board():
         lay.add_polygon(LineString([(-2 * c * mm, -2 * s * mm), (2 * c * mm, 2 * s * mm)]).buffer(0.1 * mm, cap_style="flat"), layer="L1")
         lay.add_via(0, 0, 0.15 * mm, pad=0.15 * mm, top="L1", bottom="gnd")
         S = Solver(lay.mesh(0.25 * mm, edge_cell=0.05 * mm, kind="tri"), st, verbose=False, method="dense").sweep([25 * GHz], interp=None).S
-        assert abs(S[0, 1, 0]) == pytest.approx(0.1005, abs=0.0015)
+        assert abs(S[0, 1, 0]) == pytest.approx(0.1034, abs=0.0015)
 
 
 def test_resolved_wall():
@@ -227,6 +228,28 @@ def test_resolved_wall():
 
     assert s21(True) == pytest.approx(0.351, abs=0.003)
     assert s21(False) == pytest.approx(0.371, abs=0.005)
+
+
+def test_shorts_are_found():
+    """The wall is resolved by itself where a via shorts a line or the end of a stub, not in fences, pads and ports (decision 116)."""
+    lay = Layout()
+    lay.add_plane("P")
+    lay.add_rect(-3 * mm, -0.15 * mm, 3 * mm, 0.15 * mm, layer="L1")
+    lay.add_rect(-0.15 * mm, 0, 0.15 * mm, 1 * mm, layer="L1")  # shorted stub
+    lay.add_rect(-3 * mm, -3 * mm, 3 * mm, -1 * mm, layer="L1")  # ground with a fence
+    lay.add_rect(1 * mm, 1 * mm, 1.6 * mm, 1.6 * mm, layer="L1")  # grounded pad
+    lay.add_rect(-3 * mm, 2 * mm, 3 * mm, 2.3 * mm, layer="L1")  # line on a via port
+    lay.add_gap_port("1", (-2.95 * mm, -0.1 * mm), (-2.95 * mm, -1.05 * mm), 0.1 * mm, layer="L1")  # its bridge joins line and ground
+    via = dict(drill=0.2 * mm, pad=0.2 * mm, top="L1")
+    short = lay.add_via(0, 0.9 * mm, bottom="P", **via)
+    others = [lay.add_via(x * mm, -1.3 * mm, bottom="gnd", connect=("P",), **via) for x in (-2, 0, 2)]
+    others += [lay.add_via(1.3 * mm, 1.3 * mm, bottom="P", **via)]
+    others += [lay.add_via(-2.8 * mm, 2.15 * mm, bottom="P", **via)]
+    lay.add_via_port("2", others[-1])
+    n = lay.mesh(0.3 * mm, edge_cell=0.05 * mm, kind="tri").n_unknowns
+    assert short.resolved and not any(v.resolved for v in others)
+    short.wall = False
+    assert lay.mesh(0.3 * mm, edge_cell=0.05 * mm, kind="tri").n_unknowns < n and not short.resolved
 
 
 @pytest.mark.parametrize("via", [False, True])

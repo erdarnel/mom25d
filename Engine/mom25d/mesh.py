@@ -224,7 +224,8 @@ class Via:
     connect: tuple = ()
     antipad: float = None
     port_hole: float = None  # diameter [m] of the hole of a port at its end (Layout.add_via_port)
-    wall: bool = False  # mesh the copper along the wall and split the barrel into 8 filaments (Layout.add_via)
+    wall: bool = None  # mesh the copper along the wall and split the barrel into 8 filaments (Layout.add_via); None: see `resolved`
+    auto_wall: bool = field(default=False, repr=False, compare=False)  # set by Layout.mesh: the via shorts a line or a stub
 
     def __post_init__(self):
         self.xy = (float(self.xy[0]), float(self.xy[1]))
@@ -241,6 +242,11 @@ class Via:
 
     def pad_layers(self):
         return [n for n in (self.top, self.bottom) if n != "gnd"]
+
+    @property
+    def resolved(self):
+        """The barrel's wall is resolved: as asked for with `wall`, or because the via shorts a line or a stub."""
+        return self.auto_wall if self.wall is None else self.wall
 
     def antipad_at(self, plane):
         """Clearance diameter [m] in `plane` (None: no modelled hole)."""
@@ -593,14 +599,14 @@ class Layout:
         return self
 
     def add_via(self, x, y, drill=0.3e-3, pad=None, name=None, top="top", bottom="gnd",
-                connect=(), antipad=None, wall=False):
+                connect=(), antipad=None, wall=None):
         """Via at (x, y) from layer `top` to layer `bottom` ("gnd": the ground
         plane; or an inner plane). Its pads are added to the copper of both
         layers (not to planes). `connect`: inner planes in between it is
         connected to (it passes the others through antipads of diameter
-        `antipad`, modelled when given). `wall`: for a via whose inductance counts, such as the short at the end of a
-        stub: triangle meshes resolve the copper along its wall and the barrel gets 8 filaments instead of 4, as at an antipad
-        (inductance within about 1 % instead of 1-8 %, 60 to 140 more unknowns per via)."""
+        `antipad`, modelled when given). `wall`: True: triangle meshes resolve the copper along its wall and the barrel
+        gets 8 filaments instead of 4, as at an antipad (inductance within about 1 % instead of 1-8 %, 60 to 140 more unknowns
+        per via). None (default): only for vias that short a line or a stub to ground (trimesh.find_shorts)."""
         v = Via((x, y), drill, pad, name, top, bottom, connect, antipad, wall=wall)
         self.vias.append(v)
         self._touch()
@@ -791,11 +797,17 @@ class Layout:
                      the 1-7 % error of the line impedance away. 0: copper
                      meshed exactly as drawn.
         """
+        if kind == "tri":
+            from .trimesh import find_shorts
+
+            find_shorts(self)
         if kind == "tri" and like is not None:
             from .morph import morph_mesh
 
             m = morph_mesh(like, self)
             if m is not None:
+                for v, w in zip(self.vias, like.layout.vias):  # as the triangles were made for
+                    v.auto_wall = getattr(w, "auto_wall", False)
                 m.morphed = True
                 m.cells = getattr(like, "cells", None)
                 return m
@@ -1193,7 +1205,7 @@ class Mesh:
         c = self.centroid
         x, y = v.xy
         if barrel is not None and barrel[2] > 0.5 * v.drill and (
-                self.whole_vias[barrel[0]].has_antipad or self.whole_vias[barrel[0]].wall or any(k == barrel[0] for k, _ in getattr(self, "barrels_cut", ()))):
+                self.whole_vias[barrel[0]].has_antipad or self.whole_vias[barrel[0]].resolved or any(k == barrel[0] for k, _ in getattr(self, "barrels_cut", ()))):
             (bx, by), r = barrel[1:]
             p, ref = (c[:, 0] - bx) + 1j * (c[:, 1] - by), (x - bx) + 1j * (y - by)
             t = np.nonzero(on & (np.abs(np.abs(p) - r) <= self.WALL_BAND * r))[0]

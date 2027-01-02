@@ -441,10 +441,10 @@ def test_close_to_ground(gap):
     chip.add_metal("m", gap - 0.01 * um, 0.01 * um, SIGMA, sheets=1)
     chip.add_polygon("m", box(0, 0, 60, 6))
     chip.add_port("P1", "m", "gnd", line=across(0, 0, 6))
-    assert capacitance(chip) == pytest.approx(4.1 * EPS0 * plate(gap), rel=0.02)
+    assert capacitance(chip) == pytest.approx(4.1 * EPS0 * plate(gap), rel=0.02, abs=0)
 
 
-@pytest.mark.parametrize("film, margin, tolerance", [(0.05 * um, 5, 0.02), (0.2 * um, 5, 0.02), (0.04 * um, 0.6, 0.02)])
+@pytest.mark.parametrize("film, margin, tolerance", [(0.05 * um, 5, 0.03), (0.2 * um, 5, 0.03), (0.04 * um, 0.6, 0.03)])
 def test_thin_film(film, margin, tolerance):
     """Two metals with a thin film of another permittivity between them: many images at small distances, and cells of
     the two plates that do not lie on top of each other."""
@@ -455,7 +455,7 @@ def test_thin_film(film, margin, tolerance):
     chip.add_polygon("high", box(0, 0, 30, 20))
     chip.add_port("P1", "high", "low", line=across(0, 5, 15))
     fringe = plate(film, 20 * um, 30 * um) - 600 * um**2 / film  # partly in the other dielectric
-    assert capacitance(chip) == pytest.approx(EPS0 * (7 * 600 * um**2 / film + 5.5 * fringe), rel=tolerance)
+    assert capacitance(chip) == pytest.approx(EPS0 * (7 * 600 * um**2 / film + 5.5 * fringe), rel=tolerance, abs=0)
 
 
 @pytest.mark.parametrize("side, film, margin, edge_charge", [
@@ -471,7 +471,93 @@ def test_plate_capacitor(side, film, margin, edge_charge):
     chip.add_polygon("high", box(0, 0, side, side))
     chip.add_port("P1", "high", "low", line=across(0, 0.3 * side, 0.7 * side))
     expected = 4.1 * EPS0 * um * (side**2 / film + 4 * side * edge_charge)
-    assert capacitance(chip) == pytest.approx(expected, rel=0.035)
+    assert capacitance(chip) == pytest.approx(expected, rel=0.035, abs=0)
+
+
+def film_capacitance(chip, **sizes):
+    """C of every port in farad at 1 GHz, the others shorted."""
+    S, _ = chip.solver(mesh=chip.mesh(**sizes)).solve([1 * GHz])
+    one = np.eye(len(chip.ports))
+    return np.diag(np.linalg.solve(one + S[0], one - S[0])).imag / 50 / (2 * np.pi * GHz)
+
+
+SIZES = [{}, dict(edge=1 * um, cell=3 * um), dict(edge=0.3 * um, cell=1.5 * um, largest=2 * um)]
+
+
+@pytest.mark.parametrize("film, eps, margin", [(0.024 * um, 4.1, 0.6), (0.024 * um, 4.1, 5), (0.04 * um, 7.0, 5),
+                                               (0.1 * um, 16.87, 0.6)])
+@pytest.mark.parametrize("sizes", SIZES)
+def test_thin_film_with_any_mesh(film, eps, margin, sizes):
+    """The capacitance of a film does not depend on the margin of the larger plate or the cells (issue #12). From pull request #16. The
+    formula has no side walls, which add 1-2 %; films of another permittivity are up to 6 % high on coarse cells."""
+    chip = Structure([Slab(5 * um, 4.1), Slab(film, eps), Slab(10 * um, 4.1)])
+    chip.add_metal("low", 4.5 * um, 0.5 * um, SIGMA)
+    chip.add_metal("high", 5 * um + film, 0.5 * um, SIGMA)
+    chip.add_polygon("low", box(-margin, -margin, 30 + margin, 20 + margin))
+    chip.add_polygon("high", box(0, 0, 30, 20))
+    chip.add_port("P1", "high", "low", line=across(0, 5, 15))
+    fringe = plate(film, 20 * um, 30 * um) - 600 * um**2 / film
+    C = film_capacitance(chip, **sizes)
+    assert C == pytest.approx(EPS0 * (eps * 600 * um**2 / film + (eps + 4.1) / 2 * fringe), rel=0.065, abs=0)
+
+
+@pytest.mark.parametrize("film, eps", [(0.04 * um, 9), (0.04 * um, 12), (0.024 * um, 12), (0.1 * um, 25)])
+@pytest.mark.parametrize("sizes", SIZES[:2] + [dict(cell=1 * um, largest=1 * um)])
+def test_thin_high_k_film(film, eps, sizes):
+    """Films thinner than 100 nm of a permittivity well above the oxide (decision 117): the images close to the film are
+    part of the fit of `GreenTable.split`; with a wide spacing C came out +16 % (9), +8 % (12), -33 % (24 nm, 12) on the default mesh.
+    Cells of 1 um: the medium rule reaches 16 cells at a film (decision 118), before +21 % (24 nm, 12)."""
+    chip = Structure([Slab(5 * um, 4.1), Slab(film, eps), Slab(10 * um, 4.1)])
+    chip.add_metal("low", 4.5 * um, 0.5 * um, SIGMA)
+    chip.add_metal("high", 5 * um + film, 0.5 * um, SIGMA)
+    chip.add_polygon("low", box(-5, -5, 35, 25))
+    chip.add_polygon("high", box(0, 0, 30, 20))
+    chip.add_port("P1", "high", "low", line=across(0, 5, 15))
+    assert film_capacitance(chip, **sizes) == pytest.approx(EPS0 * eps * 600 * um**2 / film, rel=0.06, abs=0)
+
+
+@pytest.mark.parametrize("low, high", [
+    (box(0, 0, 40, 20), box(20, 5, 60, 15)),
+    (box(0, 0, 40, 22).difference(box(30, 8, 36, 14)), box(2, 2, 38, 20)),
+    (shapely.affinity.rotate(box(-2, -2, 32, 17), 30, origin=(0, 0)), shapely.affinity.rotate(box(0, 0, 30, 15), 30, origin=(0, 0)))],
+    ids=["partial", "hole", "oblique"])
+def test_film_plates_of_any_shape(low, high):
+    """Plates that overlap in part, with a hole, with oblique edges: a mesh without a warning, and the capacitance of the overlap, to which
+    the metal of the port adds a few square micrometres. From pull request #16."""
+    chip = Structure([Slab(5 * um, 4.1), Slab(10 * um, 4.1)])
+    chip.add_metal("low", 4.998 * um, 0.002 * um, SIGMA, sheets=1)
+    chip.add_metal("high", 5.022 * um, 0.002 * um, SIGMA, sheets=1)
+    chip.add_polygon("low", low)
+    chip.add_polygon("high", high)
+    both = low.intersection(high)
+    a, b = np.array(both.exterior.coords)[:2]
+    chip.add_port("P1", "high", "low", line=(tuple(a + 0.3 * (b - a)), tuple(a + 0.7 * (b - a))))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        mesh = chip.mesh(edge=1 * um, cell=3 * um)
+    corners = mesh.nodes[mesh.tris[mesh.tri_layer == mesh.layer_names.index("high")]][:, :, :2]
+    port = shapely.area(shapely.polygons(corners)).sum() - high.area  # its metal lies over `low` as well
+    assert 0 < port < 10 * um**2
+    C = film_capacitance(chip, edge=1 * um, cell=3 * um)
+    assert C == pytest.approx(4.1 * EPS0 * (both.area + port) / (0.024 * um), rel=0.04, abs=0)
+
+
+@pytest.mark.parametrize("sizes", SIZES[:2])
+@pytest.mark.parametrize("low, high", [(box(0, 0, 30, 20), box(-4, -4, 34, 24)), (box(-4, -4, 34, 24), box(0, 0, 30, 20)),
+                                       (box(0, 0, 20, 20), box(10, 5, 30, 15))], ids=["small below", "small above", "crossing"])
+def test_two_films_on_one_metal(low, high, sizes):
+    """A metal between two films: the three get the outlines of each other. 0.3-0.5 of C when the smaller outline was lost in the larger one
+    (pull request #16 found that such a case needs care)."""
+    middle = box(-2, -2, 32, 22)
+    chip = Structure([Slab(5 * um, 4.1), Slab(10 * um, 4.1)])
+    for name, z, shape in (("low", 4.5, low), ("middle", 5.024, middle), ("high", 5.548, high)):
+        chip.add_metal(name, z * um, 0.5 * um, SIGMA)
+        chip.add_polygon(name, shape)
+    for name, a, b, other in (("P1", "middle", "low", low), ("P2", "high", "middle", high)):
+        edge = min(middle.bounds[2], other.bounds[2])
+        chip.add_port(name, a, b, line=across(edge / um, 7, 13))
+    expected = [4.1 * EPS0 * middle.intersection(other).area / (0.024 * um) for other in (low, high)]
+    assert film_capacitance(chip, **sizes) == pytest.approx(expected, rel=0.06, abs=0)
 
 
 def test_film_outline_in_the_mesh():
@@ -481,12 +567,15 @@ def test_film_outline_in_the_mesh():
                    shapely.box(20, 1, 30, 11) | shapely.box(70, 1, 80, 11), shapely.box(50, -20, 58, 30)):
         with warnings.catch_warnings():
             warnings.simplefilter("error")
-            nodes, tris, _ = quad_mesh(line, film=plate_)
+            nodes, tris, cell = quad_mesh(line, film=plate_)
         corners = nodes[tris]
         area = shapely.area(shapely.polygons(corners))
         assert area.sum() == pytest.approx(line.area, rel=2e-3)
         inside = shapely.area(shapely.intersection(shapely.polygons(corners), plate_)) / area
         assert (area * np.minimum(inside, 1 - inside)).sum() < 0.01 * plate_.area
+        whole = np.bincount(cell, area)  # nor does a cell consist of a triangle below the plate and one beside it
+        inside = np.bincount(cell, area * inside) / whole
+        assert (whole * np.minimum(inside, 1 - inside)).sum() < 0.01 * plate_.area
 
 
 # ---------------------------------------------------------------- ports, low frequencies, sweeps
@@ -522,7 +611,7 @@ def test_joints_of_the_sheets():
         one = np.eye(2)
         return (-1 / np.linalg.solve(one + S, one - S)[1, 0]).imag
 
-    assert inductance(5 * um) == pytest.approx(inductance(1000 * um), rel=5e-3)
+    assert inductance(5 * um) == pytest.approx(inductance(1000 * um), rel=5e-3, abs=0)
 
 
 def two_bars(length, width, t, gap, sheets, **sizes):
@@ -571,6 +660,30 @@ def test_facing_side_walls():
     assert _outward(xy, tri)[0] == pytest.approx([-1, -1])
 
 
+def _mutual_capacitance(width, thickness, gap, **mesh):
+    """Capacitance per metre between two parallel lines over a ground (from two lengths), pF/m."""
+    values = []
+    for length in (10, 20):
+        chip = Structure([Slab(40 * um, 4.0)], bottom="gnd")
+        chip.add_metal("M", 5 * um, thickness * um, 5.8e7)
+        for name, x in (("P1", 0), ("P2", width + gap)):
+            chip.add_polygon("M", box(x, 0, x + width, length))
+            chip.add_port(name, "M", "gnd", line=((x * um, 0), ((x + width) * um, 0)))
+        S = chip.solver(chip.mesh(**mesh)).solve([1 * GHz])[0][0]
+        Y = np.linalg.solve(np.eye(2) + S, np.eye(2) - S) / 50
+        values.append(-Y[0, 1].imag / (2 * np.pi * GHz))
+    return (values[1] - values[0]) / 10e-6 * 1e12
+
+
+@pytest.mark.parametrize("edge, rel", [(0.08, 0.04), (0.3, 0.20)])
+def test_narrow_lines_get_edge_cells(edge, rel):
+    """Lines 1 um wide, 0.24 um apart (issue 14): they had one cell across whatever `edge`, 84 pF/m against 141 (2-D finite
+    differences). Now the edge cell is applied: 143 pF/m with 0.08 um, 119 with the default 0.3 um."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        assert _mutual_capacitance(1, 0.49, 0.24, edge=edge * um) == pytest.approx(141, rel=rel, abs=0)
+
+
 def test_port_across_a_gap():
     """Resistance and inductance of a loop at low frequency against the direct-current resistance and the formula for
     a square loop of rectangular wire (Grover)."""
@@ -585,7 +698,33 @@ def test_port_across_a_gap():
     inductance = 2e-7 * (4 * a - gap) * (np.log(2 * a / section) - np.log(1 + np.sqrt(2)) + np.sqrt(2) - 0.5
                                          + 0.2235 * section / a)
     assert Z.real == pytest.approx(resistance, rel=0.05)
-    assert Z.imag / (2 * np.pi * 0.2 * GHz) == pytest.approx(inductance, rel=0.05)
+    assert Z.imag / (2 * np.pi * 0.2 * GHz) == pytest.approx(inductance, rel=0.05, abs=0)
+
+
+def _strip_with_neighbours(pitch=None):
+    """A port along the middle of a strip 1 um wide, with a neighbour 0.6 um away on each side (issue 15)."""
+    chip = Structure([Slab(20 * um, 4.1)], bottom="gnd")
+    chip.add_metal("M1", 2 * um, 0.5 * um, 2.3e7)
+    chip.add_metal("M2", 3 * um, 0.5 * um, 2.3e7)
+    chip.add_polygon("M1", box(-10, -10, 10, 10))
+    for x in (-1.6, 0, 1.6):
+        chip.add_polygon("M2", box(x - 0.5, -3, x + 0.5, 3))
+    chip.add_port("P1", "M2", "M1", line=((0, -3 * um), (0, 3 * um)), pitch=pitch)
+    return chip
+
+
+def test_port_barrels_fit_between_neighbours():
+    """Barrels of the default size would make the added metal join the neighbours: they shrink until they fit; with a
+    `pitch` given nothing is retried, so a pitch that is too coarse raises, a fine one works and gives the same result."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        S = [_strip_with_neighbours(p).solver(_strip_with_neighbours(p).mesh()).solve([1 * GHz])[0][0, 0, 0]
+             for p in (None, 1.2 * um)]
+        with pytest.raises(ValueError, match="join two conductors"):
+            _strip_with_neighbours(1.8 * um).mesh()
+    assert abs(S[0]) == pytest.approx(abs(S[1]), rel=0.05)
+    with pytest.raises(ValueError, match="pitch"):
+        _strip_with_neighbours(-1 * um)
 
 
 @pytest.mark.parametrize("gap", [0.5, 1, 3])
