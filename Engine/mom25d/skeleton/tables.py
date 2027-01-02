@@ -59,6 +59,8 @@ NODES = 28.0  # table steps per sqrt(rho_max / D) at accuracy 1e-7 (interpolatio
 MIN_NODES, MAX_NODES = 150, 4000
 CHEBYSHEV_NODES = 12  # distances per Chebyshev piece
 REFINEMENTS = 3  # attempts, each with a finer path and table, before falling back to LayeredGreens
+FIT_CONDITION = 1e7  # condition number of the fit in `GreenTable.split` above which the farthest image is dropped
+MIN_IMAGES = 3  # `GreenTable.split` keeps at least this many images
 COINCIDENT = 1e-13  # heights closer than this are the same [m]
 WEAK_IMAGE = 1e-3  # images weaker than this part of the direct wave are not reported in `GreenTable.nearest_image`
 
@@ -106,7 +108,12 @@ class GreenTable:
         that polynomial, so what the fit misses is dropped there: a small peak at rho = 0 has next to no integral, but
         a quadrature with points on top of each other would take it for a wide one. Between the plates of a capacitor
         that error grows with (cell size / distance of the plates)^2. For the same reason the fit makes the integral
-        of what is dropped zero, and its second moment."""
+        of what is dropped zero, and its second moment.
+
+        If the condition number of the fit is above `FIT_CONDITION` the farthest image is left out (its factor is 0),
+        down to `MIN_IMAGES`: with four images on a film of a few 10 nm and cells of 1 um it is 1.3e7, and 1e-11 of
+        relative noise in the table (another library version) then moved the factors so far that C was 2.5 times too
+        large, while the estimated error of the solver did not show it."""
         smooth = self.smooth[i, j]
         n = len(smooth)
         root = np.arange(n + 1) / self.step
@@ -126,8 +133,17 @@ class GreenTable:
         ring = window[:k] * root[:k] ** 3  # rho d(rho) per table step
         moments = 1e3 * np.sqrt(k) / ring.sum() * np.stack([ring, ring * t[:k]])
         size = abs(value[:k]).max(0)
-        factors = np.linalg.lstsq(np.r_[value[:k], moments @ value[:k]] / size,
-                                  np.r_[table[0][:k], moments @ table[0][:k]], rcond=1e-9)[0] / size[:, None]
+        rhs = np.r_[table[0][:k], moments @ table[0][:k]]
+        columns = np.arange(len(size))
+        while True:  # drop the farthest image while the fit is ill-conditioned
+            matrix = np.r_[value[:k][:, columns], moments @ value[:k][:, columns]] / size[columns]
+            singular = np.linalg.svd(matrix, compute_uv=False)
+            if singular[0] > FIT_CONDITION * singular[-1] and len(columns) > 3 + MIN_IMAGES:
+                columns = np.delete(columns, len(columns) - 4)
+                continue
+            break
+        factors = np.zeros((len(size), 2), complex)
+        factors[columns] = np.linalg.lstsq(matrix, rhs, rcond=1e-9)[0] / size[columns, None]
         missed = [part - basis @ factors for part, basis in zip(table, (value, slope))]
         m = len(distance)
         value = value[:, :m] @ factors[:m] + window[:, None] * missed[0]
