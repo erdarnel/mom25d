@@ -4,6 +4,7 @@ import threading
 import warnings
 
 import numpy as np
+from scipy.interpolate import CubicSpline
 import pytest
 
 pytest.importorskip("numba")
@@ -16,7 +17,8 @@ from mom25d.skeleton import SkeletonSolver, Slab, Structure, delaunay  # noqa: E
 from mom25d.skeleton.correction import _Crew  # noqa: E402
 from mom25d.skeleton.quadmesh import find_fault, quad_mesh, simple_mesh  # noqa: E402
 from mom25d.skeleton.sweep import AdaptiveSweep  # noqa: E402
-from mom25d.skeleton.tables import TableMaker  # noqa: E402
+from mom25d.skeleton import tables  # noqa: E402
+from mom25d.skeleton.tables import GreenTable, TableMaker  # noqa: E402
 
 um = 1e-6
 SIGMA = 3.0e7
@@ -514,6 +516,32 @@ def test_thin_high_k_film(film, eps, sizes):
     chip.add_polygon("high", box(0, 0, 30, 20))
     chip.add_port("P1", "high", "low", line=across(0, 5, 15))
     assert film_capacitance(chip, **sizes) == pytest.approx(EPS0 * eps * 600 * um**2 / film, rel=0.06, abs=0)
+
+
+def _image_table(distance, weight):
+    """A GreenTable of one level whose smooth part is the sum of images of the given weights at the given distances [m]."""
+    n, rho_max = 1500, 20e-6
+    root = np.linspace(0, np.sqrt(rho_max), n + 1)
+    f = sum(w / (4 * np.pi * np.sqrt(root**4 + d * d)) for w, d in zip(weight, distance)).astype(complex)
+    spline = CubicSpline(root, np.stack([f, f], -1))
+    smooth = (spline.c[::-1] * root[1] ** np.arange(4)[:, None, None]).transpose(1, 0, 2).reshape(1, 1, n, 8)
+    return GreenTable(1e9, smooth, 1 / root[1], np.zeros((1, 1), complex), np.zeros((1, 1), complex), np.zeros((1, 1)), [], np.nan)
+
+
+def test_fit_drops_an_image_when_ill_conditioned(monkeypatch):
+    """Decision 122: `GreenTable.split` leaves out the farthest image (factor 0) while the condition number of its fit is
+    above `FIT_CONDITION`, not below it, and keeps at least `MIN_IMAGES`. The fit of a table made of three images recovers them."""
+    distance = 0.03e-6 * 1.5 ** np.arange(4)
+    table = _image_table(distance[:3], [2.0, -1.0, 0.5])
+    factors, _ = table.split(0, 0, distance, 1e-6)
+    assert factors.shape == (4, 2) and np.all(factors != 0)  # 1e7 is not reached at this spacing
+    monkeypatch.setattr(tables, "FIT_CONDITION", 1.0)
+    factors, rest = table.split(0, 0, distance, 1e-6)
+    assert np.all(factors[3] == 0) and np.all(factors[:3] != 0)
+    monkeypatch.setattr(tables, "MIN_IMAGES", 2)
+    factors, rest = table.split(0, 0, distance, 1e-6)
+    assert np.all(factors[2:] == 0) and np.all(factors[:2] != 0)
+    assert np.isfinite(rest).all()
 
 
 @pytest.mark.parametrize("low, high", [
